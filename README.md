@@ -254,7 +254,7 @@ flowchart TD
     I -->|"Yes"| G
     I -->|"No"| J(["Return available slots"])
     H -->|"Yes"| K["Candidate slot:\nstartTime=cursor\nendTime=cursor+duration"]
-    K --> L{"Overlaps any\nexisting booking?"]
+    K --> L{"Overlaps any\nexisting booking?"}
     L -->|"Yes — skip"| M["cursor += duration"]
     L -->|"No — available"| N["Add to slots list"]
     N --> M

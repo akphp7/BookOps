@@ -26,6 +26,33 @@ const userSchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
     },
+    // Old links keep working after the business is renamed.
+    previousSlugs: {
+      type: [String],
+      default: [],
+      index: true,
+    },
+    // Raised on password reset, which signs out every older login.
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    // Raised inside every transaction that takes money out of the wallet, so two
+    // of them can never read the same balance at once.
+    walletVersion: {
+      type: Number,
+      default: 0,
+    },
+    // Sample and demo businesses take pretend payments instead of Stripe.
+    usesDemoPayments: {
+      type: Boolean,
+      default: false,
+    },
+    // Set only on a visitor's temporary demo, which is deleted after this time.
+    demoExpiresAt: {
+      type: Date,
+      index: true,
+    },
     businessName: {
       type: String,
       default: '',

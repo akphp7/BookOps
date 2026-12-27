@@ -4,5 +4,7 @@ export const register = (data) => client.post('/auth/register', data);
 export const requestRegistrationOtp = (email) => client.post('/auth/register/request-otp', { email });
 export const verifyRegistrationOtp = (data) => client.post('/auth/register/verify-otp', data);
 export const login = (data) => client.post('/auth/login', data);
+export const requestPasswordReset = (email) => client.post('/auth/password/request-otp', { email });
+export const resetPassword = (data) => client.post('/auth/password/reset', data);
 export const getMe = () => client.get('/auth/me');
 export const updateProfile = (data) => client.put('/auth/profile', data);

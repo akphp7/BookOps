@@ -1,25 +1,21 @@
-import jwt from 'jsonwebtoken';
+import { AppError } from '../utils/errors.js';
+import { readToken } from '../utils/tokens.js';
 
 const adminAuth = (req, res, next) => {
-  const authHeader = req.headers.authorization;
+  const [scheme, token] = (req.headers.authorization || '').split(' ');
+  if (scheme !== 'Bearer' || !token) throw new AppError(401, 'Admin authorization required');
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Admin authorization required' });
-  }
-
+  let decoded;
   try {
-    const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    if (decoded.role !== 'admin') {
-      return res.status(403).json({ message: 'Admin access required' });
-    }
-
-    req.admin = { email: decoded.email };
-    next();
-  } catch (error) {
-    res.status(401).json({ message: 'Invalid admin token' });
+    decoded = readToken(token);
+  } catch {
+    throw new AppError(401, 'Invalid admin token');
   }
+
+  if (decoded.role !== 'admin') throw new AppError(403, 'Admin access required');
+
+  req.admin = { email: decoded.email };
+  next();
 };
 
 export default adminAuth;

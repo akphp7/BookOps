@@ -9,7 +9,7 @@ import C6 from "../assets/icons/C6.png";
 import C7 from "../assets/icons/C7.png";
 import C8 from "../assets/icons/C8.png";
 import AppLayout from "../components/AppLayout";
-import { useToast } from "../context/ToastContext";
+import { useToast } from "../context/toast";
 import {
   createService,
   deleteService,
@@ -24,12 +24,9 @@ import {
   Trash2,
   Eye,
   EyeOff,
-  BadgeCheck,
-  AlertCircle,
   Clock,
   IndianRupee,
   FileText,
-  Sparkles,
   Layers,
 } from "lucide-react";
 import { servicesPageStyles as s } from "../assets/dummyStyles";
@@ -126,8 +123,12 @@ export default function ServicesPage() {
   };
 
   const toggleService = async (service) => {
-    await updateService(service._id, { isActive: !service.isActive });
-    loadServices();
+    try {
+      await updateService(service._id, { isActive: !service.isActive });
+      loadServices();
+    } catch (error) {
+      showToast(error.response?.data?.message || "Could not update service", "error");
+    }
   };
 
   const startEditing = (service) => {
@@ -333,7 +334,7 @@ export default function ServicesPage() {
               </div>
             )}
 
-            {services.map((service, idx) => (
+            {services.map((service) => (
               <article key={service._id} className={s.serviceCard}>
                 <div className={s.serviceCardInner}>
                   <div className={s.serviceInfoRow}>

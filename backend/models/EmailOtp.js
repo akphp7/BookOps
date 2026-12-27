@@ -11,7 +11,7 @@ const emailOtpSchema = new mongoose.Schema(
     },
     purpose: {
       type: String,
-      enum: ['registration', 'booking'],
+      enum: ['registration', 'booking', 'password_reset', 'demo_booking'],
       required: true,
       index: true,
     },

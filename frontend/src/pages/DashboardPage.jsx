@@ -5,10 +5,10 @@ import { getMe } from "../api/auth";
 import { listBookings } from "../api/bookings";
 import { getPaymentOverview } from "../api/payments";
 import { listServices } from "../api/services";
+import { getEmailStatus } from "../api/integrations";
 import {
   ArrowRight, Calendar, CheckCircle, Clock, Wallet, Copy, RefreshCcw
 } from "lucide-react";
-import logo from "../assets/logo.png";
 import p1Image from "../assets/P1.png";
 import whatsappLogo from "../assets/WhatsApp-Logo.wine.png";
 import instaLogo from "../assets/Instagram-Glyph-Color-Logo.wine.png";
@@ -247,17 +247,18 @@ const LineChart = ({ data, accent="#7D57F5" }) => {
   );
 };
 
-const StatusPanel = ({ confirmed, rescheduled, cancelled }) => {
-  const trueTotal = confirmed + rescheduled + cancelled;
+// Rescheduled bookings are not a slice of their own: they are already counted as
+// confirmed or cancelled, so adding them would count them twice.
+const StatusPanel = ({ confirmed, cancelled }) => {
+  const trueTotal = confirmed + cancelled;
   const denominator = Math.max(1, trueTotal);
   const confPct = (confirmed / denominator) * 100;
-  const reschPct = (rescheduled / denominator) * 100;
 
   return (
     <div className={s.statusPanelContainerFlex}>
       <div
         className={s.statusDonutWrapper}
-        style={{ background: trueTotal === 0 ? '#f1f5f9' : `conic-gradient(#7D57F5 0% ${confPct}%, #fb923c ${confPct}% ${confPct + reschPct}%, #ef4444 ${confPct + reschPct}% 100%)` }}
+        style={{ background: trueTotal === 0 ? '#f1f5f9' : `conic-gradient(#7D57F5 0% ${confPct}%, #ef4444 ${confPct}% 100%)` }}
       >
         <div className={s.statusDonutInner}>
           <span className={s.statusTotalNumber}>{trueTotal}</span>
@@ -268,7 +269,6 @@ const StatusPanel = ({ confirmed, rescheduled, cancelled }) => {
       <div className={s.statusLegendList}>
         {[
           { label: "Confirmed", value: confirmed, pct: confPct, color: "bg-gradient-to-b from-[#CBB8FF] via-[#9B7BFF] to-[#7D57F5]" },
-          { label: "Rescheduled", value: rescheduled, pct: reschPct, color: "bg-[#fb923c]" },
           { label: "Cancelled", value: cancelled, pct: (cancelled / denominator) * 100, color: "bg-[#ef4444]" },
         ].map((item) => (
           <div key={item.label} className={s.statusLegendItem}>
@@ -292,19 +292,21 @@ export default function DashboardPage() {
   const [services, setServices] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [wallet, setWallet] = useState(null);
+  const [emailReady, setEmailReady] = useState(false);
   const [copyMessage, setCopyMessage] = useState("");
   const [graphFilter, setGraphFilter] = useState("daily");
 
   useEffect(() => {
     const loadDashboard = async () => {
       if (!localStorage.getItem("token")) return;
-      const [meResponse, servicesResponse, bookingsResponse, paymentsResponse] = await Promise.all([
-        getMe(), listServices(), listBookings(), getPaymentOverview(),
+      const [meResponse, servicesResponse, bookingsResponse, paymentsResponse, emailResponse] = await Promise.all([
+        getMe(), listServices(), listBookings(), getPaymentOverview(), getEmailStatus(),
       ]);
       setUser(meResponse.data.user);
       setServices(servicesResponse.data.services || []);
       setBookings(bookingsResponse.data.bookings || []);
       setWallet(paymentsResponse.data.wallet || null);
+      setEmailReady(Boolean(emailResponse.data.email?.configured));
     };
     loadDashboard().catch(() => { });
   }, []);
@@ -504,15 +506,17 @@ export default function DashboardPage() {
 
   const upcomingBookings = useMemo(() => {
     const now = new Date();
+    // "2026-12-28 17:30" style text sorts in time order.
+    const nowKey = `${formatLocalDateKey(now)} ${now.toTimeString().slice(0, 5)}`;
     return bookings
       .map((booking) => ({
         ...booking,
         displayDate: getBookingDate(booking, now),
       }))
       .filter((b) => {
-        return b.displayDate >= now && b.status !== "cancelled" && b.status !== "payment_failed";
+        return `${b.date} ${b.endTime}` > nowKey && b.status !== "cancelled" && b.status !== "payment_failed";
       })
-      .sort((a, b) => a.displayDate - b.displayDate)
+      .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
       .slice(0, 3);
   }, [bookings]);
 
@@ -657,7 +661,7 @@ export default function DashboardPage() {
           <div className={s.chartCard}>
             <h3 className={s.chartTitle}>Bookings by Status</h3>
             <div className={s.statusPanelContainer}>
-              <StatusPanel confirmed={confirmedBookings.length} rescheduled={rescheduledBookings.length} cancelled={cancelledBookings.length} />
+              <StatusPanel confirmed={confirmedBookings.length} cancelled={cancelledBookings.length} />
             </div>
           </div>
         </section>
@@ -751,7 +755,7 @@ export default function DashboardPage() {
                       </div>
                       <div>
                         <p className={s.bookingCustomerName}>{booking.customerName || "Guest"}</p>
-                        <p className={s.bookingServiceName}>{booking.service?.name || "Service"}</p>
+                        <p className={s.bookingServiceName}>{booking.serviceId?.name || "Service"}</p>
                       </div>
                     </div>
                     <div className={s.bookingRight}>
@@ -784,7 +788,11 @@ export default function DashboardPage() {
                 <div>
                   <p className={s.integrationName}>Google Calendar</p>
                   <div className={s.integrationStatus}>
-                    <CheckCircle className={s.checkIcon} /> <span className={s.statusText}>Connected</span>
+                    {user?.googleCalendarConnected ? (
+                      <><CheckCircle className={s.checkIcon} /> <span className={s.statusText}>Connected</span></>
+                    ) : (
+                      <span className={s.statusTextOff}>Not connected</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -795,7 +803,11 @@ export default function DashboardPage() {
                 <div>
                   <p className={s.integrationName}>Gmail</p>
                   <div className={s.integrationStatus}>
-                    <CheckCircle className={s.checkIconSmall} /> <span className={s.statusTextSmall}>Connected</span>
+                    {emailReady ? (
+                      <><CheckCircle className={s.checkIconSmall} /> <span className={s.statusTextSmall}>Connected</span></>
+                    ) : (
+                      <span className={s.statusTextOff}>Not set up</span>
+                    )}
                   </div>
                 </div>
               </div>

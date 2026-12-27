@@ -85,16 +85,6 @@ export const appLayoutStyles = {
     'relative w-full h-[70px] sm:h-[120px] md:h-[160px] lg:h-[200px] overflow-hidden flex items-start justify-center',
   footerLogoWatermark:
     'pointer-events-none absolute left-1/2 top-0 z-0 -translate-x-1/2 whitespace-nowrap select-none custom-brand-font text-[90px] sm:text-[150px] md:text-[220px] lg:text-[280px] leading-none tracking-tight text-[#e9ecef] [mask-image:linear-gradient(to_bottom,black_10%,transparent_80%)] [-webkit-mask-image:linear-gradient(to_bottom,black_10%,transparent_80%)]',
-  footerCreditWrapper:
-    'flex items-center justify-center mt-2 sm:mt-0',
-  footerCreditLink:
-    'flex flex-wrap sm:flex-nowrap items-center justify-center gap-2 sm:gap-2.5 text-[12px] font-semibold text-slate-400 transition-colors hover:text-slate-700 group',
-  footerCreditLogo:
-    'h-4 sm:h-5 w-auto object-contain transition-transform duration-300 group-hover:scale-110 drop-shadow-sm',
-  footerCreditText:
-    'leading-tight text-center sm:text-left max-w-[200px] sm:max-w-none',
-  footerCreditName:
-    'font-extrabold text-[#7D57F5] underline decoration-[#7D57F5]/30 underline-offset-4',
 };
 
 export const brandThemeOptions = [
@@ -317,6 +307,73 @@ export const authPageStyles = {
   footerLinks: "w-full text-center pb-10 text-sm text-slate-500 font-medium flex justify-center gap-6 mt-6",
   footerLink: "hover:text-indigo-600 transition-colors",
 };
+export const homePageStyles = {
+  page: 'min-h-screen bg-[#f8f9fc] text-slate-900',
+  header: 'mx-auto flex max-w-6xl items-center justify-between px-6 py-5',
+  logoRow: 'flex items-center gap-2',
+  logoImg: 'h-10 w-auto',
+  logoText: 'custom-brand-font mt-1 text-[24px] tracking-tight text-slate-800',
+  loginLink: 'rounded-full border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:border-slate-300',
+
+  hero: 'mx-auto grid max-w-6xl items-center gap-8 px-6 pb-16 pt-8 lg:grid-cols-[1.1fr_0.9fr] lg:pb-24 lg:pt-14',
+  heading: 'text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl',
+  headingAccent: 'custom-brand-font bg-gradient-to-b from-[#9B7BFF] to-[#6a45e0] bg-clip-text font-normal text-transparent',
+  intro: 'mt-5 max-w-xl text-lg leading-relaxed text-slate-600',
+  actions: 'mt-8 flex flex-wrap gap-3',
+  demoButton: 'flex items-center justify-center gap-2 rounded-xl bg-[#7D57F5] px-7 py-3.5 font-semibold text-white shadow-sm hover:bg-[#6a45e0] disabled:opacity-60',
+  buttonIcon: 'h-4 w-4',
+  registerLink: 'rounded-xl border border-slate-300 bg-white px-7 py-3.5 font-semibold text-slate-700 hover:border-slate-400',
+  demoNote: 'mt-4 text-sm text-slate-500',
+  error: 'mt-4 max-w-xl rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700',
+  heroImage: 'mx-auto w-full max-w-[260px] sm:max-w-sm lg:max-w-md',
+
+  band: 'border-y border-slate-200 bg-white',
+  bandInner: 'mx-auto max-w-6xl px-6 py-16',
+  sectionTitle: 'text-2xl font-extrabold tracking-tight sm:text-3xl',
+  featureGrid: 'mt-8 grid gap-x-10 gap-y-8 md:grid-cols-3',
+  featureIcon: 'h-6 w-6 text-[#7D57F5]',
+  featureTitle: 'mt-4 text-lg font-bold',
+  featureText: 'mt-2 leading-relaxed text-slate-600',
+
+  steps: 'mx-auto max-w-6xl px-6 py-16',
+  stepList: 'mt-8 grid gap-8 md:grid-cols-3',
+  step: 'border-l-2 border-[#CBB8FF] pl-5',
+  stepNumber: 'text-sm font-bold text-[#6a45e0]',
+  stepTitle: 'mt-1 font-bold',
+  stepText: 'mt-1 leading-relaxed text-slate-600',
+
+  footer: 'mx-auto flex max-w-6xl flex-wrap justify-center gap-6 px-6 pb-10 text-sm font-medium text-slate-500',
+  footerLink: 'hover:text-[#6a45e0]',
+};
+export const demoPaymentPageStyles = {
+  container: 'flex min-h-screen items-center justify-center bg-[#f8f9fc] px-5 py-10 text-slate-900',
+  card: 'w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm',
+  notice: 'flex items-center justify-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800',
+  noticeIcon: 'h-4 w-4 shrink-0',
+  amount: 'mt-7 text-4xl font-extrabold',
+  service: 'mt-3 font-semibold text-slate-700',
+  time: 'mt-1 text-sm text-slate-500',
+  actions: 'mt-7 grid gap-3',
+  payButton: 'rounded-xl bg-[#7D57F5] px-5 py-3 font-semibold text-white hover:bg-[#6a45e0] disabled:opacity-60',
+  cancelButton: 'rounded-xl border border-slate-200 px-5 py-3 font-semibold text-slate-600 hover:bg-slate-50',
+  message: 'mt-5 text-sm font-medium text-slate-600',
+};
+export const demoStyles = {
+  tryBox: 'mt-6 border-t border-slate-100 pt-6',
+  tryButton: 'flex w-full items-center justify-center gap-2 rounded-xl border border-[#7D57F5] px-5 py-3 font-semibold text-[#7D57F5] hover:bg-[#F4F0FF] disabled:opacity-60',
+  tryIcon: 'h-4 w-4',
+  tryText: 'mt-2 text-center text-xs text-slate-500',
+  banner: 'flex flex-wrap items-center justify-center gap-x-5 gap-y-1 bg-amber-50 px-4 py-2.5 text-center text-sm font-medium text-amber-900',
+  bannerLink: 'font-bold underline underline-offset-2',
+  codeText: 'mt-2 text-sm font-medium text-amber-800',
+  adminBox: 'mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5',
+  adminTitle: 'text-sm font-bold text-amber-900',
+  adminText: 'mt-1 text-sm text-amber-800',
+  adminRow: 'mt-4 flex flex-wrap items-center justify-between gap-3',
+  adminAmount: 'font-bold text-slate-900',
+  adminActions: 'flex gap-2',
+  adminButton: 'rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60',
+};
 export const bookingCancelledPageStyles = {
   container: 'flex min-h-screen items-center justify-center bg-[#f8f9fc] px-5 py-10 text-slate-900',
   card: 'w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm',
@@ -354,7 +411,7 @@ export const bookingsPageStyles = {
     "w-full sm:w-[220px] rounded-[16px] border border-slate-200 bg-white py-3.5 pl-11 pr-4 text-[13px] font-bold text-slate-700 outline-none transition focus:border-[#8b5cf6] focus:ring-1 focus:ring-[#8b5cf6] shadow-sm hover:border-slate-300",
   filterStatusContainer: "relative w-full sm:w-auto",
   filterStatusSelect:
-    "appearance-none w-full sm:w-[150px] rounded-[16px] border border-slate-200 bg-white py-3.5 pl-5 pr-11 text-[13px] font-bold text-slate-700 capitalize outline-none transition focus:border-[#8b5cf6] focus:ring-1 focus:ring-[#8b5cf6] shadow-sm hover:border-slate-300",
+    "appearance-none w-full sm:w-[185px] rounded-[16px] border border-slate-200 bg-white py-3.5 pl-5 pr-11 text-[13px] font-bold text-slate-700 outline-none transition focus:border-[#8b5cf6] focus:ring-1 focus:ring-[#8b5cf6] shadow-sm hover:border-slate-300",
   filterIcon:
     "pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400", // used on CalendarDays in date input
   // Filter icon for select uses right positioning, so we add separate key
@@ -367,6 +424,18 @@ export const bookingsPageStyles = {
   messageBannerSuccess: "bg-emerald-50 text-emerald-700 border-emerald-100",
   messageBannerInfo:
     "bg-[#F4F0FF] text-[#7D57F5] border-[#EBE4FF]",
+
+  // Tabs and pages
+  tabRow: "mb-6 flex flex-wrap gap-2",
+  tab: "flex items-center gap-2 rounded-full border px-5 py-2.5 text-[13px] font-bold transition-colors",
+  tabActive: "border-[#7D57F5] bg-[#F4F0FF] text-[#6a45e0]",
+  tabInactive: "border-slate-200 bg-white text-slate-600 hover:border-slate-300",
+  tabCount: "min-w-[1ch] tabular-nums opacity-70",
+  loadingText: "py-12 text-center text-[14px] font-medium text-slate-500",
+  pager: "mt-8 flex items-center justify-center gap-4",
+  pagerButton:
+    "rounded-full border border-slate-200 bg-white px-5 py-2.5 text-[13px] font-bold text-slate-700 hover:border-slate-300 disabled:cursor-not-allowed disabled:opacity-40",
+  pagerText: "text-[13px] font-medium text-slate-500 tabular-nums",
 
   // Empty state
   emptyStateContainer:
@@ -617,6 +686,7 @@ export const dashboardPageStyles = {
   checkIconSmall: "w-3.5 h-3.5 text-[#16a34a]",
   statusText: "text-[13px] text-[#16a34a] font-bold",
   statusTextSmall: "text-[12px] text-[#16a34a] font-bold",
+  statusTextOff: "text-[12px] text-slate-500 font-bold",
   integrationsImageWrapper: "absolute right-[-10%] bottom-0 w-[55%] h-[90%] flex items-center justify-center pointer-events-none z-0",
   integrationsImage: "w-full h-full object-contain object-bottom drop-shadow-[-10px_10px_30px_rgba(96,91,255,0.15)]",
 
@@ -1028,6 +1098,15 @@ export const publicBookingPageStyles = {
     "w-full rounded-[14px] border border-slate-200 bg-white py-3.5 pl-11 pr-4 text-[14px] font-bold text-slate-800 outline-none transition hover:border-slate-300 shadow-sm",
 
   // Time slots
+  dayGrid: "mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7",
+  dayButton:
+    "flex flex-col items-center rounded-[14px] border px-1 py-2.5 shadow-sm transition-colors disabled:cursor-not-allowed disabled:border-slate-100 disabled:bg-slate-50 disabled:text-slate-400 disabled:shadow-none",
+  dayButtonSelected: "border-transparent text-white",
+  dayButtonUnselected: "border-slate-200 bg-white text-slate-700 enabled:hover:border-slate-400",
+  dayWeekday: "text-[12px] font-medium",
+  dayDate: "mt-0.5 text-[14px] font-bold",
+  dayFree: "mt-0.5 text-[11px] font-medium",
+  laterDateLabel: "mt-4 block text-[13px] font-medium text-slate-500",
   timeSlotGrid: "mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3",
   slotBtnBase:
     "flex items-center justify-center gap-2 rounded-[14px] border py-3.5 text-[14px] font-bold transition-all shadow-sm",

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import p3Image from "../assets/P3.png";
 import { Link } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
+import { decideDemoWithdrawal } from "../api/demo";
 import {
   getPaymentOverview,
   requestWithdrawal,
@@ -16,12 +17,11 @@ import {
   CreditCard,
   Save,
   ExternalLink,
-  Sparkles,
   IndianRupee,
   ArrowUpRight,
   ArrowDownLeft,
 } from "lucide-react";
-import { paymentsPageStyles as s } from "../assets/dummyStyles";
+import { demoStyles, paymentsPageStyles as s } from "../assets/dummyStyles";
 
 const formatMoney = (amount = 0, currency = "INR") =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(
@@ -35,6 +35,7 @@ const transactionLabel = (transaction) => {
     }
     return transaction.description || "Booking payout";
   }
+  if (transaction.type === "booking_reversal") return transaction.description || "Booking refunded";
   if (transaction.type === "withdrawal_hold") return "Withdrawal requested";
   if (transaction.type === "withdrawal_reversal") return "Withdrawal returned";
   if (transaction.description && transaction.description.includes("Booking payout for Stripe session")) {
@@ -44,7 +45,7 @@ const transactionLabel = (transaction) => {
 };
 
 const transactionAmount = (transaction) => {
-  if (transaction.type === "withdrawal_hold")
+  if (["withdrawal_hold", "booking_reversal"].includes(transaction.type))
     return -Math.abs(transaction.amount || 0);
   return transaction.amount || 0;
 };
@@ -70,11 +71,6 @@ export default function PaymentsPage() {
   );
 
   const loadOverview = async () => {
-    if (!localStorage.getItem("token")) {
-      setMessage("Please log in to manage payment details");
-      return;
-    }
-
     const { data } = await getPaymentOverview();
     setOverview(data);
     setForm((prev) => ({
@@ -87,11 +83,17 @@ export default function PaymentsPage() {
   };
 
   useEffect(() => {
-    loadOverview().catch((error) => {
-      setMessage(
-        error.response?.data?.message || "Could not load payment details",
-      );
-    });
+    const loadInitialOverview = async () => {
+      try {
+        await loadOverview();
+      } catch (error) {
+        setMessage(
+          error.response?.data?.message || "Could not load payment details",
+        );
+      }
+    };
+
+    loadInitialOverview();
   }, []);
 
   const handleChange = (event) => {
@@ -132,6 +134,25 @@ export default function PaymentsPage() {
       setMessage(
         error.response?.data?.message || "Could not request withdrawal",
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const pendingWithdrawals = (overview?.withdrawals || []).filter((withdrawal) =>
+    ["pending", "processing"].includes(withdrawal.status),
+  );
+
+  const actAsAdmin = async (withdrawal, status) => {
+    setLoading(true);
+    setMessage("");
+
+    try {
+      const { data } = await decideDemoWithdrawal(withdrawal._id, status);
+      setMessage(data.message);
+      await loadOverview();
+    } catch (error) {
+      setMessage(error.response?.data?.message || "Could not update withdrawal");
     } finally {
       setLoading(false);
     }
@@ -243,6 +264,40 @@ export default function PaymentsPage() {
               </p>
             )}
           </section>
+
+          {overview?.isDemo && pendingWithdrawals.length > 0 && (
+            <section className={demoStyles.adminBox}>
+              <h2 className={demoStyles.adminTitle}>Demo: play the platform admin</h2>
+              <p className={demoStyles.adminText}>
+                Normally the platform's admin decides on these requests.
+              </p>
+              {pendingWithdrawals.map((withdrawal) => (
+                <div key={withdrawal._id} className={demoStyles.adminRow}>
+                  <span className={demoStyles.adminAmount}>
+                    {formatMoney(withdrawal.amount)}
+                  </span>
+                  <div className={demoStyles.adminActions}>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => actAsAdmin(withdrawal, "paid")}
+                      className={demoStyles.adminButton}
+                    >
+                      Mark as paid
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => actAsAdmin(withdrawal, "rejected")}
+                      className={demoStyles.adminButton}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
 
         {/* RIGHT */}

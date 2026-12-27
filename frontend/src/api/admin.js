@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const adminClient = axios.create({
-  baseURL: 'http://localhost:5000/api',
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
 });
 
 adminClient.interceptors.request.use((config) => {
@@ -19,6 +19,14 @@ adminClient.interceptors.response.use((response) => {
   }
 
   return response;
+}, (error) => {
+  // The admin login lasts 12 hours. After that, go back to the login page.
+  if (error.response?.status === 401 && localStorage.getItem('adminToken')) {
+    localStorage.removeItem('adminToken');
+    window.location.assign('/admin/login');
+  }
+
+  return Promise.reject(error);
 });
 
 export const adminLogin = (data) => adminClient.post('/admin/login', data);

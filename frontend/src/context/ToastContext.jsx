@@ -1,15 +1,6 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { BadgeCheck, AlertCircle } from "lucide-react";
-
-const ToastContext = createContext(null);
-
-export const useToast = () => {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast must be used within a ToastProvider");
-  }
-  return context;
-};
+import { ToastContext } from "./toast";
 
 export const ToastProvider = ({ children }) => {
   const [toast, setToast] = useState({ show: false, message: "", type: "success" });

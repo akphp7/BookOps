@@ -125,9 +125,9 @@ export default function AdminDashboardPage() {
       <header className={s.header}>
         <div className={s.headerInner}>
           <div className={s.logoRow}>
-            <img src={logo} alt="BookMe Admin" className={s.logoImg} />
+            <img src={logo} alt="BookOps Admin" className={s.logoImg} />
             <Link to="/admin/dashboard" className={s.logoText}>
-              BookMe <span className={s.logoAccent}>Admin</span>
+              BookOps <span className={s.logoAccent}>Admin</span>
             </Link>
           </div>
           <div className={s.headerActions}>

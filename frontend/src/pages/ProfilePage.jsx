@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
 import { getMe, updateProfile } from "../api/auth";
-import { getGoogleConnectUrl } from "../api/integrations";
+import { getEmailStatus, getGoogleConnectUrl } from "../api/integrations";
 import {
   Copy,
   BadgeCheck,
@@ -61,6 +61,7 @@ export default function ProfilePage() {
   const [connectingCalendar, setConnectingCalendar] = useState(false);
   const [message, setMessage] = useState(getCalendarMessage(calendarNotice));
   const [copyMessage, setCopyMessage] = useState("");
+  const [emailReady, setEmailReady] = useState(false);
 
   const publicLink = user?.slug
     ? `${window.location.origin}/book/${user.slug}`
@@ -91,7 +92,7 @@ export default function ProfilePage() {
 
         setUser(nextUser);
         setForm({
-          businessName: nextUser.businessName || "Mental Clinic",
+          businessName: nextUser.businessName || "",
           businessDescription: nextUser.businessDescription || "",
           timezone: nextUser.timezone || "Asia/Kolkata",
           brandTheme: nextUser.brandTheme || "emerald",
@@ -106,6 +107,9 @@ export default function ProfilePage() {
     };
 
     loadUser();
+    getEmailStatus()
+      .then(({ data }) => setEmailReady(Boolean(data.email?.configured)))
+      .catch(() => {});
   }, []);
 
   const handleChange = (event) => {
@@ -253,11 +257,21 @@ export default function ProfilePage() {
                 <span className={s.integrationLabel}>Stripe</span>
               </div>
               <h4 className={s.integrationStatusConfigured}>
-                Configured{" "}
-                <BadgeCheck className={s.integrationCheckIcon} />
+                {user?.usesDemoPayments ? (
+                  "Demo payments"
+                ) : user?.stripeConfigured ? (
+                  <>
+                    Configured{" "}
+                    <BadgeCheck className={s.integrationCheckIcon} />
+                  </>
+                ) : (
+                  "Not set up"
+                )}
               </h4>
               <p className={s.integrationDesc}>
-                Collect payments securely via Stripe.
+                {user?.usesDemoPayments
+                  ? "Pretend payments. No real money."
+                  : "Collect payments securely via Stripe."}
               </p>
               <div className={s.integrationInfoPill}>
                 Platform payment gateway
@@ -277,8 +291,14 @@ export default function ProfilePage() {
                 <span className={s.integrationLabel}>Calendar</span>
               </div>
               <h4 className={s.integrationStatusConnected}>
-                Connected{" "}
-                <BadgeCheck className={s.integrationCheckIcon} />
+                {user?.googleCalendarConnected ? (
+                  <>
+                    Connected{" "}
+                    <BadgeCheck className={s.integrationCheckIcon} />
+                  </>
+                ) : (
+                  "Not connected"
+                )}
               </h4>
               <p className={s.integrationDesc}>
                 Bookings will sync automatically.
@@ -288,7 +308,11 @@ export default function ProfilePage() {
                 disabled={connectingCalendar}
                 className={s.integrationManageButton}
               >
-                {connectingCalendar ? "Wait..." : "Manage"}
+                {connectingCalendar
+                  ? "Wait..."
+                  : user?.googleCalendarConnected
+                    ? "Reconnect"
+                    : "Connect"}
               </button>
             </div>
 
@@ -305,8 +329,14 @@ export default function ProfilePage() {
                 <span className={s.integrationLabel}>Emails</span>
               </div>
               <h4 className={s.integrationStatusConfigured}>
-                Configured{" "}
-                <BadgeCheck className={s.integrationCheckIcon} />
+                {emailReady ? (
+                  <>
+                    Configured{" "}
+                    <BadgeCheck className={s.integrationCheckIcon} />
+                  </>
+                ) : (
+                  "Not set up"
+                )}
               </h4>
               <p className={s.integrationDesc}>
                 Customers receive email updates.

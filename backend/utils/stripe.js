@@ -1,11 +1,25 @@
 import Stripe from 'stripe';
 
-export const getStripe = () => {
-  if (!process.env.STRIPE_SECRET_KEY) {
-    return null;
-  }
+let testStripe = null;
+let client = null;
+let clientKey = '';
 
-  return new Stripe(process.env.STRIPE_SECRET_KEY);
+// Tests use a stand-in so they never call the real Stripe.
+export const setStripeForTests = (fake) => {
+  testStripe = fake;
+};
+
+export const getStripe = () => {
+  if (testStripe) return testStripe;
+
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) return null;
+
+  if (key !== clientKey) {
+    client = new Stripe(key, { timeout: 10_000, maxNetworkRetries: 2 });
+    clientKey = key;
+  }
+  return client;
 };
 
 export const toStripeAmount = (price) => {

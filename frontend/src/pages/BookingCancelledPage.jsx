@@ -8,9 +8,9 @@ export default function BookingCancelledPage() {
   const [searchParams] = useSearchParams();
 
   useEffect(() => {
-    const bookingId = searchParams.get("booking_id");
-    if (bookingId) {
-      cancelPublicBookingPayment(bookingId).catch(() => {});
+    const token = searchParams.get("token");
+    if (token) {
+      cancelPublicBookingPayment(token).catch(() => {});
     }
   }, [searchParams]);
 

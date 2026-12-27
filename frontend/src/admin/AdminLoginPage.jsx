@@ -37,10 +37,10 @@ export default function AdminLoginPage() {
           <div className={s.leftContent}>
             <p className={s.leftEyebrow}>System Access</p>
             <div className={s.leftLogoRow}>
-              <img src={logo} alt="BookMe" className={s.leftLogoImg} />
+              <img src={logo} alt="BookOps" className={s.leftLogoImg} />
             </div>
             <h1 className={s.leftHeading}>
-              BookMe<br />
+              BookOps<br />
               <span className={s.leftHeadingAccent}>Admin</span>
             </h1>
             <p className={s.leftDescription}>
@@ -68,7 +68,7 @@ export default function AdminLoginPage() {
                 value={form.email}
                 onChange={(event) => setForm((prev) => ({ ...prev, email: event.target.value }))}
                 className={s.textInput}
-                placeholder="admin@bookme.com"
+                placeholder="admin@bookops.com"
                 required
               />
             </div>

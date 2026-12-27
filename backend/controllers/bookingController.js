@@ -1,164 +1,151 @@
 import Booking from '../models/Booking.js';
-import Service from '../models/Service.js';
 import User from '../models/User.js';
+import { cancelBooking, moveBooking } from '../utils/bookingLifecycle.js';
 import { buildCustomerCalendarUrl } from '../utils/calendarLink.js';
-import { cancelBookingCalendarEvent, updateBookingCalendarEvent } from '../utils/googleCalendar.js';
-import { sendBookingNotification } from '../utils/bookingNotifications.js';
-import { timesOverlap } from '../utils/overlap.js';
+import { AppError } from '../utils/errors.js';
+import { isInPast, isValidTimeRange, minutesToTime, nowInTimezone } from '../utils/time.js';
+import { requireDate, requireId, requireTime } from '../utils/validate.js';
 
-export const listBookings = async (req, res) => {
-  try {
-    const query = { userId: req.user.id };
+const loadBooking = (id) => (
+  Booking.findById(id).populate('serviceId', 'name duration price')
+);
 
-    if (req.query.status) {
-      if (req.query.status === 'rescheduled') {
-        query.isRescheduled = true;
-      } else {
-        query.status = req.query.status;
-      }
-    }
-    if (!req.query.status || req.query.status === 'rescheduled') {
-      query.status = { $nin: ['pending_payment', 'payment_failed'] };
-    }
-    if (req.query.date) query.date = req.query.date;
+const PAGE_SIZE = 10;
+const HIDDEN_STATUSES = ['pending_payment', 'payment_failed'];
 
-    const [bookings, business] = await Promise.all([
-      Booking.find(query)
-        .populate('serviceId', 'name duration price')
-        .sort({ createdAt: -1 })
-        .lean(),
-      User.findById(req.user.id).select('name businessName').lean(),
-    ]);
-
-    const bookingsWithCalendarUrls = bookings.map((booking) => {
-      if (booking.customerCalendarUrl || !business || !booking.serviceId) {
-        return booking;
-      }
-
-      return {
-        ...booking,
-        customerCalendarUrl: buildCustomerCalendarUrl({
-          business,
-          service: booking.serviceId,
-          booking,
-        }),
-      };
-    });
-
-    res.json({ bookings: bookingsWithCalendarUrls });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+const addCalendarUrls = (bookings, business) => bookings.map((booking) => {
+  if (booking.customerCalendarUrl || !business || !booking.serviceId) {
+    return booking;
   }
+
+  return {
+    ...booking,
+    customerCalendarUrl: buildCustomerCalendarUrl({
+      business,
+      service: booking.serviceId,
+      booking,
+    }),
+  };
+});
+
+// The three tabs on the Bookings page. Every visible booking is in exactly one.
+const getViews = (timezone) => {
+  const now = nowInTimezone(timezone);
+  const time = minutesToTime(now.minutes);
+  const notCancelled = { $nin: [...HIDDEN_STATUSES, 'cancelled'] };
+
+  return {
+    upcoming: {
+      filter: {
+        status: notCancelled,
+        $or: [{ date: { $gt: now.date } }, { date: now.date, endTime: { $gt: time } }],
+      },
+      sort: { date: 1, startTime: 1, _id: 1 },
+    },
+    past: {
+      filter: {
+        status: notCancelled,
+        $or: [{ date: { $lt: now.date } }, { date: now.date, endTime: { $lte: time } }],
+      },
+      sort: { date: -1, startTime: -1, _id: -1 },
+    },
+    cancelled: {
+      filter: { status: 'cancelled' },
+      sort: { date: -1, startTime: -1, _id: -1 },
+    },
+  };
 };
 
+// One page of one tab, plus how many bookings each tab has.
+const listBookingPage = async (req, res) => {
+  const { view, date, rescheduled } = req.query;
+  const business = await User.findById(req.user.id).select('name businessName timezone').lean();
+  const views = getViews(business?.timezone);
+  if (!Object.hasOwn(views, view)) throw new AppError(400, 'Unknown bookings view');
+
+  const base = { userId: req.user.id };
+  if (date) base.date = requireDate(date);
+  if (rescheduled === 'true') base.isRescheduled = true;
+  // $and keeps the chosen date and the tab's own date rule apart.
+  const buildQuery = (name) => ({ $and: [base, views[name].filter] });
+
+  const names = Object.keys(views);
+  const totals = await Promise.all(names.map((name) => Booking.countDocuments(buildQuery(name))));
+  const counts = Object.fromEntries(names.map((name, index) => [name, totals[index]]));
+
+  const pages = Math.max(1, Math.ceil(counts[view] / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number.parseInt(req.query.page, 10) || 1), pages);
+
+  const bookings = await Booking.find(buildQuery(view))
+    .sort(views[view].sort)
+    .skip((page - 1) * PAGE_SIZE)
+    .limit(PAGE_SIZE)
+    .populate('serviceId', 'name duration price')
+    .lean();
+
+  res.json({ bookings: addCalendarUrls(bookings, business), counts, page, pages });
+};
+
+export const listBookings = async (req, res) => {
+  if (req.query.view) return listBookingPage(req, res);
+
+  const { status, date } = req.query;
+  const query = { userId: req.user.id };
+
+  if (status === 'rescheduled') query.isRescheduled = true;
+  query.status = status && status !== 'rescheduled'
+    ? String(status)
+    : { $nin: HIDDEN_STATUSES };
+  if (date) query.date = requireDate(date);
+
+  const [bookings, business] = await Promise.all([
+    Booking.find(query)
+      .populate('serviceId', 'name duration price')
+      .sort({ createdAt: -1 })
+      .lean(),
+    User.findById(req.user.id).select('name businessName').lean(),
+  ]);
+
+  res.json({ bookings: addCalendarUrls(bookings, business) });
+};
+
+// "Cancelled" is the only change a provider can make here. Confirming is up to
+// the payment, and a cancelled booking stays cancelled.
 export const updateBookingStatus = async (req, res) => {
-  try {
-    const { status } = req.body;
-    const allowed = ['pending', 'pending_payment', 'confirmed', 'cancelled', 'payment_failed'];
-
-    if (!allowed.includes(status)) {
-      return res.status(400).json({ message: 'Invalid booking status' });
-    }
-
-    const booking = await Booking.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user.id },
-      { status },
-      { new: true }
-    ).populate('serviceId', 'name duration price');
-
-    if (!booking) {
-      return res.status(404).json({ message: 'Booking not found' });
-    }
-
-    const business = await User.findById(req.user.id);
-    if (business && status === 'cancelled') {
-      try {
-        await cancelBookingCalendarEvent({ business, booking });
-      } catch (calendarError) {
-        console.error('Google Calendar cancellation failed:', calendarError.message);
-      }
-    }
-
-    let emailResult = null;
-    if (business && booking.serviceId) {
-      emailResult = { sent: 'processing' };
-      sendBookingNotification({
-        business,
-        service: booking.serviceId,
-        booking,
-        type: status === 'cancelled' ? 'cancelled' : 'status',
-      }).catch(emailError => console.error('Booking status email failed:', emailError.message));
-    }
-
-    res.json({ message: 'Booking updated', booking, email: emailResult });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+  const bookingId = requireId(req.params.id, 'Booking id');
+  if (req.body?.status !== 'cancelled') {
+    throw new AppError(400, 'Invalid booking status');
   }
+
+  await cancelBooking({ bookingId, userId: req.user.id });
+
+  res.json({
+    message: 'Booking updated',
+    booking: await loadBooking(bookingId),
+    email: { sent: 'processing' },
+  });
 };
 
 export const rescheduleBooking = async (req, res) => {
-  try {
-    const { date, startTime, endTime } = req.body;
+  const bookingId = requireId(req.params.id, 'Booking id');
+  const date = requireDate(req.body?.date);
+  const startTime = requireTime(req.body?.startTime, 'Start time');
+  const endTime = requireTime(req.body?.endTime, 'End time');
 
-    if (!date || !startTime || !endTime) {
-      return res.status(400).json({ message: 'Date, start time, and end time are required' });
-    }
-
-    const booking = await Booking.findOne({ _id: req.params.id, userId: req.user.id });
-    if (!booking) {
-      return res.status(404).json({ message: 'Booking not found' });
-    }
-
-    const conflictingBookings = await Booking.find({
-      _id: { $ne: booking._id },
-      userId: req.user.id,
-      date,
-      status: { $nin: ['cancelled', 'payment_failed'] },
-    });
-
-    const hasConflict = conflictingBookings.some((candidate) => (
-      timesOverlap(startTime, endTime, candidate.startTime, candidate.endTime)
-    ));
-
-    if (hasConflict) {
-      return res.status(409).json({ message: 'That slot is already booked' });
-    }
-
-    booking.date = date;
-    booking.startTime = startTime;
-    booking.endTime = endTime;
-    booking.status = booking.status === 'cancelled' ? 'confirmed' : booking.status;
-    booking.isRescheduled = true;
-    booking.rescheduleCount = (booking.rescheduleCount || 0) + 1;
-
-    const [business, service] = await Promise.all([
-      User.findById(req.user.id),
-      Service.findById(booking.serviceId),
-    ]);
-
-    if (business && service) {
-      try {
-        const calendarResult = await updateBookingCalendarEvent({ business, service, booking });
-        booking.googleEventId = calendarResult.googleEventId || booking.googleEventId || '';
-        booking.customerCalendarUrl = calendarResult.customerCalendarUrl || booking.customerCalendarUrl;
-      } catch (calendarError) {
-        console.error('Google Calendar reschedule failed:', calendarError.message);
-      }
-    }
-
-    await booking.save();
-
-    const populatedBooking = await Booking.findById(booking._id).populate('serviceId', 'name duration price');
-
-    let emailResult = null;
-    if (business && service) {
-      emailResult = { sent: 'processing' };
-      sendBookingNotification({ business, service, booking: populatedBooking, type: 'rescheduled' })
-        .catch(emailError => console.error('Booking reschedule email failed:', emailError.message));
-    }
-
-    res.json({ message: 'Booking rescheduled', booking: populatedBooking, email: emailResult });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+  if (!isValidTimeRange(startTime, endTime)) {
+    throw new AppError(400, 'End time must be after start time');
   }
+
+  const business = await User.findById(req.user.id).select('timezone').lean();
+  if (isInPast({ date, startTime, timezone: business.timezone })) {
+    throw new AppError(400, 'A booking cannot be moved to a time in the past');
+  }
+
+  await moveBooking({ bookingId, userId: req.user.id, date, startTime, endTime });
+
+  res.json({
+    message: 'Booking rescheduled',
+    booking: await loadBooking(bookingId),
+    email: { sent: 'processing' },
+  });
 };

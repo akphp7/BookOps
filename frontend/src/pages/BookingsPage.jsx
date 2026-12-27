@@ -9,16 +9,12 @@ import {
 import {
   CalendarDays,
   Clock,
-  BadgeCheck,
   XCircle,
   CreditCard,
   ExternalLink,
   Filter,
-  MoreVertical,
-  Plus,
   Calendar,
   Info,
-  Trash2,
   RefreshCcw,
   Check,
 } from "lucide-react";
@@ -57,16 +53,22 @@ const AVATAR_MAP = {
   "A16.png": A16,
 };
 
-const statuses = [
-  "",
-  "confirmed",
-  "rescheduled",
-  "cancelled",
+const tabs = [
+  { view: "upcoming", label: "Upcoming" },
+  { view: "past", label: "Past" },
+  { view: "cancelled", label: "Cancelled" },
 ];
+const emptyList = { bookings: [], counts: {}, page: 1, pages: 1 };
 
 export default function BookingsPage() {
-  const [bookings, setBookings] = useState([]);
-  const [filters, setFilters] = useState({ date: "", status: "" });
+  const [list, setList] = useState(null);
+  const [filters, setFilters] = useState({
+    view: "upcoming",
+    page: 1,
+    date: "",
+    rescheduled: false,
+  });
+  const [refreshes, setRefreshes] = useState(0);
   const [message, setMessage] = useState("");
   const [reschedules, setReschedules] = useState({});
   const [cancelModalBookingId, setCancelModalBookingId] = useState(null);
@@ -80,31 +82,52 @@ export default function BookingsPage() {
     }).format(new Date(value));
   };
 
-  const fetchBookings = async (nextFilters) => {
-    try {
-      const params = {};
-      if (nextFilters.date) params.date = nextFilters.date;
-      if (nextFilters.status) params.status = nextFilters.status;
-
-      const { data } = await listBookings(params);
-      setBookings(data.bookings || []);
-    } catch (error) {
-      setMessage(error.response?.data?.message || "Could not load bookings");
-    }
-  };
-
-  const loadBookings = () => fetchBookings(filters);
+  const loadBookings = () => setRefreshes((count) => count + 1);
 
   useEffect(() => {
-    const loadFilteredBookings = async () => {
-      await fetchBookings(filters);
+    // Quick clicks can make answers arrive out of order. Only the latest counts.
+    let isLatest = true;
+
+    const fetchBookings = async () => {
+      try {
+        const { data } = await listBookings({
+          view: filters.view,
+          page: filters.page,
+          date: filters.date || undefined,
+          rescheduled: filters.rescheduled || undefined,
+        });
+        if (isLatest) setList(data);
+      } catch (error) {
+        if (!isLatest) return;
+        setList((prev) => prev || emptyList);
+        setMessage(error.response?.data?.message || "Could not load bookings");
+      }
     };
 
-    loadFilteredBookings();
-  }, [filters]);
+    fetchBookings();
+    return () => {
+      isLatest = false;
+    };
+  }, [filters, refreshes]);
+
+  // Any change of tab or filter starts again from the first page.
+  const changeFilter = (change) =>
+    setFilters((prev) => ({ ...prev, page: 1, ...change }));
+
+  const changePage = (page) => {
+    setFilters((prev) => ({ ...prev, page }));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const { bookings, counts, page, pages } = list || emptyList;
 
   const setStatus = async (booking, status) => {
-    await updateBookingStatus(booking._id, status);
+    try {
+      await updateBookingStatus(booking._id, status);
+      setMessage("Booking cancelled. Customer notification was triggered.");
+    } catch (error) {
+      setMessage(error.response?.data?.message || "Could not update booking");
+    }
     loadBookings();
   };
 
@@ -178,25 +201,24 @@ export default function BookingsPage() {
               type="date"
               value={filters.date}
               onChange={(event) =>
-                setFilters((prev) => ({ ...prev, date: event.target.value }))
+                changeFilter({ date: event.target.value })
               }
+              aria-label="Show one date only"
               className={s.filterDateInput}
               placeholder="Select date"
             />
           </div>
           <div className={s.filterStatusContainer}>
             <select
-              value={filters.status}
+              value={filters.rescheduled ? "rescheduled" : ""}
               onChange={(event) =>
-                setFilters((prev) => ({ ...prev, status: event.target.value }))
+                changeFilter({ rescheduled: event.target.value === "rescheduled" })
               }
+              aria-label="Show all or only rescheduled bookings"
               className={s.filterStatusSelect}
             >
-              {statuses.map((status) => (
-                <option key={status} value={status}>
-                  {status ? status.replace("_", " ") : "All Statuses"}
-                </option>
-              ))}
+              <option value="">All bookings</option>
+              <option value="rescheduled">Rescheduled</option>
             </select>
             <Filter className={s.filterSelectIcon} />
           </div>
@@ -212,12 +234,32 @@ export default function BookingsPage() {
         </div>
       )}
 
+      <div className={s.tabRow}>
+        {tabs.map(({ view, label }) => (
+          <button
+            key={view}
+            type="button"
+            aria-pressed={filters.view === view}
+            onClick={() => changeFilter({ view })}
+            className={`${s.tab} ${filters.view === view ? s.tabActive : s.tabInactive}`}
+          >
+            {label}
+            <span className={s.tabCount}>{counts[view] ?? ""}</span>
+          </button>
+        ))}
+      </div>
+
       {/* Booking cards */}
       <section className={s.bookingListSection}>
-        {bookings.length === 0 && (
+        {!list && <p className={s.loadingText}>Loading bookings...</p>}
+        {list && bookings.length === 0 && (
           <div className={s.emptyStateContainer}>
             <CalendarDays className={s.emptyStateIcon} />
-            <p className={s.emptyStateText}>No bookings match these filters.</p>
+            <p className={s.emptyStateText}>
+              {filters.date || filters.rescheduled
+                ? `No ${filters.view} bookings match these filters.`
+                : `No ${filters.view} bookings.`}
+            </p>
           </div>
         )}
 
@@ -274,7 +316,7 @@ export default function BookingsPage() {
                       <div className={s.bookingServiceDot}></div>
                       <p className={s.bookingServiceText}>
                         {booking.serviceId?.name || "Meeting"}
-                        {booking.notes ? ` • ${booking.notes}` : " • GGH"}
+                        {booking.notes ? ` • ${booking.notes}` : ""}
                       </p>
                     </div>
                   </div>
@@ -345,6 +387,30 @@ export default function BookingsPage() {
         ))}
       </section>
 
+      {pages > 1 && (
+        <nav className={s.pager} aria-label="Pages">
+          <button
+            type="button"
+            disabled={page === 1}
+            onClick={() => changePage(page - 1)}
+            className={s.pagerButton}
+          >
+            Previous
+          </button>
+          <span className={s.pagerText}>
+            Page {page} of {pages}
+          </span>
+          <button
+            type="button"
+            disabled={page === pages}
+            onClick={() => changePage(page + 1)}
+            className={s.pagerButton}
+          >
+            Next
+          </button>
+        </nav>
+      )}
+
       {/* Modals */}
       {cancelModalBookingId && (
         <div className={s.modalOverlay}>
@@ -356,7 +422,7 @@ export default function BookingsPage() {
               </button>
             </div>
             <div className={s.modalBody}>
-              <p className={s.modalMessage}>Are you sure you want to cancel this booking? This action cannot be undone, and the customer will be notified.</p>
+              <p className={s.modalMessage}>Are you sure you want to cancel this booking? This action cannot be undone, and the customer will be notified. If they paid, they will be refunded in full.</p>
             </div>
             <div className={s.modalFooter}>
               <button 

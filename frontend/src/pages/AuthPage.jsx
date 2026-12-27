@@ -3,9 +3,12 @@ import { useLocation, useNavigate, Link } from "react-router-dom";
 import {
   login,
   register,
+  requestPasswordReset,
   requestRegistrationOtp,
+  resetPassword,
   verifyRegistrationOtp,
 } from "../api/auth";
+import { startDemo } from "../api/demo";
 import logo from '../assets/logo.png';
 import {
   User,
@@ -17,8 +20,9 @@ import {
   Shield,
   Zap,
   BadgeCheck,
+  FlaskConical,
 } from "lucide-react";
-import { authPageStyles as s } from "../assets/dummyStyles";
+import { authPageStyles as s, demoStyles } from "../assets/dummyStyles";
 
 const initialForm = {
   name: "",
@@ -31,7 +35,7 @@ const initialForm = {
 export default function AuthPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState(location.state?.mode === "register" ? "register" : "login");
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(false);
   const [otpLoading, setOtpLoading] = useState(false);
@@ -41,6 +45,7 @@ export default function AuthPage() {
   const [otpCooldown, setOtpCooldown] = useState(0);
 
   const isRegister = mode === "register";
+  const isReset = mode === "reset";
   const fromLocation = location.state?.from;
   const redirectTo = fromLocation
     ? `${fromLocation.pathname}${fromLocation.search || ""}`
@@ -68,7 +73,7 @@ export default function AuthPage() {
       setForm((prev) => ({ ...prev, emailOtp: digitsOnly }));
       if (otpVerified) setOtpVerified(false);
 
-      if (digitsOnly.length === 6 && form.email) {
+      if (isRegister && digitsOnly.length === 6 && form.email) {
         try {
           await verifyRegistrationOtp({
             email: form.email,
@@ -111,11 +116,13 @@ export default function AuthPage() {
     setMessage("");
 
     try {
-      await requestRegistrationOtp(form.email);
+      const { data } = await (isReset
+        ? requestPasswordReset(form.email)
+        : requestRegistrationOtp(form.email));
       setOtpSentTo(form.email.trim().toLowerCase());
       setOtpVerified(false);
       setOtpCooldown(30);
-      setMessage("Verification code sent to your email");
+      setMessage(isReset ? data.message : "Verification code sent to your email");
     } catch (error) {
       setMessage(error.response?.data?.message || "Could not send code");
     } finally {
@@ -129,10 +136,13 @@ export default function AuthPage() {
     setMessage("");
 
     try {
-      const payload = isRegister
-        ? form
-        : { email: form.email, password: form.password };
-      const { data } = await (isRegister ? register(payload) : login(payload));
+      const { email, password, emailOtp } = form;
+      const submit = {
+        login: () => login({ email, password }),
+        register: () => register(form),
+        reset: () => resetPassword({ email, password, emailOtp }),
+      }[mode];
+      const { data } = await submit();
 
       if (data.token) {
         localStorage.setItem("token", data.token);
@@ -145,17 +155,46 @@ export default function AuthPage() {
     }
   };
 
+  const openDemo = async () => {
+    setLoading(true);
+    setMessage("");
+
+    try {
+      const { data } = await startDemo();
+      localStorage.setItem("token", data.token);
+      navigate("/", { replace: true });
+    } catch (error) {
+      setMessage(error.response?.data?.message || "Could not start the demo");
+      setLoading(false);
+    }
+  };
+
+  const changeMode = (nextMode) => {
+    setMode(nextMode);
+    setMessage("");
+    setOtpSentTo("");
+    setOtpVerified(false);
+    setOtpCooldown(0);
+    setForm((prev) => ({ ...prev, password: "", emailOtp: "" }));
+  };
+
+  const text = {
+    login: { title: "Welcome back", subtitle: "Log in to manage your bookings", button: "Log in" },
+    register: { title: "Create account", subtitle: "Set up your business in minutes", button: "Create account" },
+    reset: { title: "Reset password", subtitle: "We will email you a code to confirm it is you", button: "Change password" },
+  }[mode];
+
   return (
     <div className={s.pageBg}>
       <div className={s.gridContainer}>
         {/* Left: branding */}
         <section className={s.brandSection}>
-          <div className={s.logoRow}>
-            <img src={logo} alt="BookMe" className={s.logoImg} />
+          <Link to="/" className={s.logoRow}>
+            <img src={logo} alt="" className={s.logoImg} />
             <span className={s.brandName}>
-              BookMe
+              BookOps
             </span>
-          </div>
+          </Link>
 
           <h1 className={s.mainHeading}>
             A calm booking desk for{" "}
@@ -206,12 +245,10 @@ export default function AuthPage() {
         {/* Right: auth form */}
         <section className={s.formCard}>
           <h2 className={s.formHeading}>
-            {isRegister ? "Create account" : "Welcome back"}
+            {text.title}
           </h2>
           <p className={s.formSubtitle}>
-            {isRegister
-              ? "Set up your business in minutes"
-              : "Log in to manage your bookings"}
+            {text.subtitle}
           </p>
 
           <form onSubmit={handleSubmit} className={s.form}>
@@ -262,7 +299,7 @@ export default function AuthPage() {
               </div>
             </div>
 
-            {isRegister && (
+            {(isRegister || isReset) && (
               <div className={s.otpContainer}>
                 <label className={s.otpLabel}>
                   Email verification code
@@ -309,7 +346,7 @@ export default function AuthPage() {
             )}
 
             <div>
-              <label className={s.inputLabel}>Password</label>
+              <label className={s.inputLabel}>{isReset ? "New password" : "Password"}</label>
               <div className={s.inputWrapper}>
                 <Lock className={s.inputIcon} />
                 <input
@@ -317,7 +354,9 @@ export default function AuthPage() {
                   type="password"
                   value={form.password}
                   onChange={handleChange}
-                  placeholder="••••••••"
+                  placeholder={mode === "login" ? "••••••••" : "At least 8 characters"}
+                  minLength={mode === "login" ? undefined : 8}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
                   className={s.inputField}
                 />
               </div>
@@ -328,11 +367,7 @@ export default function AuthPage() {
               disabled={loading}
               className={s.submitBtn}
             >
-              {loading
-                ? "Please wait..."
-                : isRegister
-                  ? "Create account"
-                  : "Log in"}
+              {loading ? "Please wait..." : text.button}
               <ArrowRight className={s.submitIcon} />
             </button>
 
@@ -343,18 +378,41 @@ export default function AuthPage() {
             )}
           </form>
 
-          <button
-            type="button"
-            onClick={() => {
-              setMode(isRegister ? "login" : "register");
-              setMessage("");
-            }}
-            className={s.toggleMode}
-          >
-            {isRegister
-              ? "Already have an account? Log in"
-              : "Need an account? Register"}
-          </button>
+          <div className="flex flex-wrap justify-between gap-x-6">
+            <button
+              type="button"
+              onClick={() => changeMode(mode === "login" ? "register" : "login")}
+              className={s.toggleMode}
+            >
+              {mode === "login"
+                ? "Need an account? Register"
+                : "Already have an account? Log in"}
+            </button>
+            {mode === "login" && (
+              <button
+                type="button"
+                onClick={() => changeMode("reset")}
+                className={s.toggleMode}
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
+
+          <div className={demoStyles.tryBox}>
+            <button
+              type="button"
+              onClick={openDemo}
+              disabled={loading}
+              className={demoStyles.tryButton}
+            >
+              <FlaskConical className={demoStyles.tryIcon} aria-hidden="true" />
+              Try the demo
+            </button>
+            <p className={demoStyles.tryText}>
+              No sign-up. You get your own sample business for 2 hours.
+            </p>
+          </div>
         </section>
       </div>
       <div className={s.footerLinks}>

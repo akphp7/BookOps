@@ -54,7 +54,7 @@ BREVO_API_KEY=
 BREVO_SENDER_EMAIL=
 
 # Sender name
-BREVO_SENDER_NAME=BookMe
+BREVO_SENDER_NAME=BookOps
 
 # Optional fallback sender
 EMAIL_FROM=
@@ -64,8 +64,8 @@ Example:
 
 ```env
 BREVO_SENDER_EMAIL=no-reply@example.com
-BREVO_SENDER_NAME=BookMe
-EMAIL_FROM=BookMe <no-reply@example.com>
+BREVO_SENDER_NAME=BookOps
+EMAIL_FROM=BookOps <no-reply@example.com>
 ```
 
 ## 5. Restart Backend

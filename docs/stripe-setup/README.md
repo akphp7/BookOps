@@ -43,7 +43,25 @@ Add:
 STRIPE_SECRET_KEY=sk_test_your_key_here
 ```
 
-This project only needs the Stripe secret key.
+The secret key is enough to take test payments on your own computer. A live
+site also needs the webhook below.
+
+### Webhook (needed for a live site)
+
+Stripe calls the webhook when a payment finishes, so the booking is confirmed
+even if the customer closes the tab.
+
+1. In Stripe, open Developers, then Webhooks, and add this endpoint:
+   `https://your-backend-address/api/payments/webhook`
+2. Choose the events `checkout.session.completed` and `checkout.session.expired`.
+3. Copy the signing secret (it starts with `whsec_`) into `backend/.env`:
+
+```env
+STRIPE_WEBHOOK_SECRET=whsec_your_secret_here
+```
+
+Without a webhook, payments are still checked on the success page and once a
+minute for bookings whose 35-minute hold has ended.
 
 ## 4. Restart Backend
 

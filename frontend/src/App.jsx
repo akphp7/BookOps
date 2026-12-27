@@ -5,6 +5,8 @@ import BookingCancelledPage from './pages/BookingCancelledPage';
 import BookingSuccessPage from './pages/BookingSuccessPage';
 import BookingsPage from './pages/BookingsPage';
 import DashboardPage from './pages/DashboardPage';
+import DemoPaymentPage from './pages/DemoPaymentPage';
+import HomePage from './pages/HomePage';
 import ProfilePage from './pages/ProfilePage';
 import PublicBookingPage from './pages/PublicBookingPage';
 import ServicesPage from './pages/ServicesPage';
@@ -23,6 +25,12 @@ const ProtectedRoute = ({ children }) => {
   }
 
   return children;
+};
+
+// Visitors see the home page. Logged-in owners see their dashboard.
+const HomeRoute = () => {
+  useLocation(); // render again after the demo saves its token
+  return localStorage.getItem('token') ? <DashboardPage /> : <HomePage />;
 };
 
 const PublicOnlyRoute = ({ children }) => {
@@ -49,7 +57,7 @@ export default function App() {
   return (
    
       <Routes>
-        <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
+        <Route path="/" element={<HomeRoute />} />
         <Route path="/login" element={<PublicOnlyRoute><AuthPage /></PublicOnlyRoute>} />
         <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
         <Route path="/services" element={<ProtectedRoute><ServicesPage /></ProtectedRoute>} />
@@ -62,6 +70,7 @@ export default function App() {
         <Route path="/public/:slug" element={<PublicBookingPage />} />
         <Route path="/booking/success" element={<BookingSuccessPage />} />
         <Route path="/booking/cancelled" element={<BookingCancelledPage />} />
+        <Route path="/demo-payment/:sessionId" element={<DemoPaymentPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

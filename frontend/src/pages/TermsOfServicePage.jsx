@@ -9,8 +9,8 @@ export default function TermsOfServicePage() {
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-slate-100">
         <div className="mx-auto max-w-4xl flex items-center justify-between px-6 py-4">
           <Link to="/" className="flex items-center gap-2.5">
-            <img src={logo} alt="BookMe" className="h-8 w-auto" />
-            <span className="custom-brand-font text-[22px] text-slate-900 tracking-tight">BookMe</span>
+            <img src={logo} alt="BookOps" className="h-8 w-auto" />
+            <span className="custom-brand-font text-[22px] text-slate-900 tracking-tight">BookOps</span>
           </Link>
           <Link
             to="/"
@@ -40,7 +40,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">1. Acceptance of Terms</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
-              By accessing or using BookMe (the "Service"), you agree to be bound by these Terms of
+              By accessing or using BookOps (the "Service"), you agree to be bound by these Terms of
               Service ("Terms"). If you do not agree to these Terms, you may not access or use the
               Service. These Terms apply to all visitors, users, and others who access or use the
               Service.
@@ -50,7 +50,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">2. Description of Service</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
-              BookMe is an online appointment scheduling and booking management platform. The Service
+              BookOps is an online appointment scheduling and booking management platform. The Service
               allows business owners ("Providers") to create booking pages, manage services and
               availability, accept payments, and communicate with their customers ("Clients"). Clients
               can discover available appointment slots, book services, and receive confirmations.
@@ -73,10 +73,10 @@ export default function TermsOfServicePage() {
               By using the booking and payment features, you agree to the following:
             </p>
             <ul className="list-disc list-inside space-y-2 text-[15px] text-slate-600 leading-relaxed ml-2">
-              <li>All payments are processed securely through Stripe. BookMe does not directly handle or store credit card information.</li>
+              <li>All payments are processed securely through Stripe. BookOps does not directly handle or store credit card information.</li>
               <li>Providers set their own service prices and are responsible for the accuracy of those prices.</li>
               <li>A platform fee may be deducted from each transaction as outlined in the Provider's dashboard.</li>
-              <li>Refund policies are managed by individual Providers. BookMe facilitates the payment process but is not responsible for disputes between Providers and Clients.</li>
+              <li>Refund policies are managed by individual Providers. BookOps facilitates the payment process but is not responsible for disputes between Providers and Clients.</li>
               <li>Booking cancellations and rescheduling are subject to the Provider's policies.</li>
             </ul>
           </section>
@@ -115,8 +115,7 @@ export default function TermsOfServicePage() {
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">7. Intellectual Property</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
               The Service and its original content (excluding content provided by users), features, and
-              functionality are and will remain the exclusive property of BookMe and Hexagon Digital
-              Services. The Service is protected by copyright, trademark, and other applicable laws.
+              functionality are and will remain the exclusive property of BookOps. The Service is protected by copyright, trademark, and other applicable laws.
               You are granted a limited, non-exclusive, non-transferable license to use the Service for
               its intended purpose.
             </p>
@@ -125,7 +124,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">8. Limitation of Liability</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
-              To the maximum extent permitted by applicable law, BookMe and its affiliates, officers,
+              To the maximum extent permitted by applicable law, BookOps and its affiliates, officers,
               directors, employees, and agents shall not be liable for any indirect, incidental,
               special, consequential, or punitive damages, including but not limited to loss of profits,
               data, use, or other intangible losses, resulting from your access to or use of (or
@@ -172,19 +171,6 @@ export default function TermsOfServicePage() {
               These Terms shall be governed and construed in accordance with the laws of India, without
               regard to its conflict of law provisions. Any disputes arising from these Terms or the
               Service shall be subject to the exclusive jurisdiction of the courts in India.
-            </p>
-          </section>
-
-          <section>
-            <h2 className="text-xl font-extrabold text-slate-900 mb-3">13. Contact Us</h2>
-            <p className="text-[15px] text-slate-600 leading-relaxed">
-              If you have questions about these Terms, please contact us at:{" "}
-              <a
-                href="mailto:support@hexagondigitalservices.com"
-                className="text-[#7D57F5] font-semibold hover:underline"
-              >
-                support@hexagondigitalservices.com
-              </a>
             </p>
           </section>
         </div>

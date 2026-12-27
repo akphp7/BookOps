@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import p5Image from "../assets/P5.png";
 import AppLayout from "../components/AppLayout";
-import { useToast } from "../context/ToastContext";
+import { useToast } from "../context/toast";
 import { listAvailability, saveAvailability } from "../api/availability";
 import {
   CalendarDays,
@@ -11,7 +11,6 @@ import {
   Save,
   Clock,
   BadgeCheck,
-  Sparkles,
 } from "lucide-react";
 import { availabilityPageStyles as s } from "../assets/dummyStyles";
 
@@ -153,15 +152,6 @@ export default function AvailabilityPage() {
     }
   };
 
-  const formatTime = (time24) => {
-    if (!time24) return "";
-    const [h, m] = time24.split(":");
-    const hour = parseInt(h, 10);
-    const ampm = hour >= 12 ? "PM" : "AM";
-    const displayHour = hour % 12 || 12;
-    return `${String(displayHour).padStart(2, "0")}:${m} ${ampm}`;
-  };
-
   return (
     <AppLayout>
       <div className={s.mainGrid}>
@@ -188,9 +178,6 @@ export default function AvailabilityPage() {
             {days.map((day, index) => {
               const Icon = dayIcons[index];
               const isSelected = selectedDay === index;
-              const hasSaved = availability.some(
-                (item) => item.dayOfWeek === index && item.slots?.length > 0,
-              );
               return (
                 <button
                   key={day}

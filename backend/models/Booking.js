@@ -48,13 +48,35 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ['not_required', 'pending', 'paid', 'failed'],
+      enum: ['not_required', 'pending', 'paid', 'failed', 'refund_pending', 'refunded'],
       default: 'not_required',
     },
     stripeSessionId: {
       type: String,
       default: '',
       index: true,
+    },
+    paymentProvider: {
+      type: String,
+      enum: ['stripe', 'demo'],
+      default: 'stripe',
+    },
+    stripePaymentIntentId: {
+      type: String,
+      default: '',
+    },
+    stripeRefundId: {
+      type: String,
+      default: '',
+    },
+    // Until when an unpaid booking keeps its slot.
+    holdExpiresAt: {
+      type: Date,
+    },
+    // Random secret that lets the customer act on this one booking without an account.
+    accessToken: {
+      type: String,
+      select: false,
     },
     amount: {
       type: Number,
@@ -70,7 +92,7 @@ const bookingSchema = new mongoose.Schema(
     },
     payoutStatus: {
       type: String,
-      enum: ['not_required', 'pending', 'available', 'withdrawn'],
+      enum: ['not_required', 'pending', 'available', 'withdrawn', 'reversed'],
       default: 'not_required',
     },
     currency: {
@@ -104,6 +126,15 @@ const bookingSchema = new mongoose.Schema(
     },
   },
   { timestamps: true }
+);
+
+// Every slot lookup asks for one business, one day and the active statuses.
+bookingSchema.index({ userId: 1, date: 1, status: 1 });
+// Lets the background sweep find unpaid bookings whose hold has run out.
+bookingSchema.index({ status: 1, holdExpiresAt: 1 });
+bookingSchema.index(
+  { accessToken: 1 },
+  { unique: true, partialFilterExpression: { accessToken: { $type: 'string' } } }
 );
 
 const Booking = mongoose.model('Booking', bookingSchema);

@@ -34,3 +34,8 @@ Thumbs.db
 
 # Coverage
 coverage/
+
+# Private notes and secrets (never push)
+secret.txt
+docs/interview
+docs/interview-prep/

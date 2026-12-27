@@ -16,12 +16,17 @@ const serviceSchema = new mongoose.Schema(
     duration: {
       type: Number,
       required: true,
-      min: 5,
+      min: [5, 'Duration must be at least 5 minutes'],
+      max: [1440, 'Duration cannot be longer than one day'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Duration must be a whole number of minutes',
+      },
     },
     price: {
       type: Number,
       default: 0,
-      min: 0,
+      min: [0, 'Price cannot be negative'],
     },
     description: {
       type: String,

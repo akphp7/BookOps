@@ -1,35 +1,41 @@
 import Availability from '../models/Availability.js';
-import { isValidTimeRange } from '../utils/time.js';
+import { AppError } from '../utils/errors.js';
+import { timesOverlap } from '../utils/overlap.js';
+import { isValidTime, isValidTimeRange } from '../utils/time.js';
 
 export const listAvailability = async (req, res) => {
-  try {
-    const availability = await Availability.find({ userId: req.user.id }).sort({ dayOfWeek: 1 });
-    res.json({ availability });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  const availability = await Availability.find({ userId: req.user.id }).sort({ dayOfWeek: 1 });
+  res.json({ availability });
 };
 
 export const saveAvailability = async (req, res) => {
-  try {
-    const { dayOfWeek, slots } = req.body;
+  const { dayOfWeek, slots = [] } = req.body || {};
 
-    if (dayOfWeek === undefined || dayOfWeek < 0 || dayOfWeek > 6) {
-      return res.status(400).json({ message: 'Valid day of week is required' });
-    }
-
-    const cleanedSlots = (slots || []).filter((slot) => (
-      slot.startTime && slot.endTime && isValidTimeRange(slot.startTime, slot.endTime)
-    ));
-
-    const availability = await Availability.findOneAndUpdate(
-      { userId: req.user.id, dayOfWeek },
-      { slots: cleanedSlots },
-      { new: true, upsert: true }
-    );
-
-    res.json({ message: 'Availability saved', availability });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+  if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) {
+    throw new AppError(400, 'Valid day of week is required');
   }
+  if (!Array.isArray(slots) || slots.length > 24) {
+    throw new AppError(400, 'Time windows are not valid');
+  }
+
+  const cleanedSlots = slots
+    .filter((slot) => (
+      isValidTime(slot?.startTime) && isValidTime(slot?.endTime)
+        && isValidTimeRange(slot.startTime, slot.endTime)
+    ))
+    .map(({ startTime, endTime }) => ({ startTime, endTime }))
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+  const hasOverlap = cleanedSlots.some((slot, index) => (
+    index > 0 && timesOverlap(cleanedSlots[index - 1].startTime, cleanedSlots[index - 1].endTime, slot.startTime, slot.endTime)
+  ));
+  if (hasOverlap) throw new AppError(400, 'Time windows on the same day cannot overlap');
+
+  const availability = await Availability.findOneAndUpdate(
+    { userId: req.user.id, dayOfWeek },
+    { slots: cleanedSlots },
+    { returnDocument: 'after', upsert: true }
+  );
+
+  res.json({ message: 'Availability saved', availability });
 };

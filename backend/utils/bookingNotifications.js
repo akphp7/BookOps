@@ -18,7 +18,7 @@ const stripEmailAddress = (value = '') => {
 const getSender = () => {
   const from = process.env.EMAIL_FROM || '';
   const email = process.env.BREVO_SENDER_EMAIL || parseEmailAddress(from) || '';
-  const name = process.env.BREVO_SENDER_NAME || stripEmailAddress(from) || 'BookMe';
+  const name = process.env.BREVO_SENDER_NAME || stripEmailAddress(from) || 'BookOps';
 
   return { email, name };
 };
@@ -84,12 +84,13 @@ const formatMoney = (amount = 0, currency = 'inr') => {
   }).format(amount / 100);
 };
 
-const formatDateTime = (booking, timezone = 'Asia/Kolkata') => {
-  const date = new Date(`${booking.date}T${booking.startTime}:00`);
+// The booking already holds the business's own date and time, so nothing must be
+// converted. Reading it as UTC and printing it as UTC keeps the day unchanged.
+const formatDateTime = (booking) => {
   const displayDate = new Intl.DateTimeFormat('en-IN', {
     dateStyle: 'full',
-    timeZone: timezone,
-  }).format(date);
+    timeZone: 'UTC',
+  }).format(new Date(`${booking.date}T00:00:00Z`));
 
   return `${displayDate}, ${booking.startTime}-${booking.endTime}`;
 };
@@ -113,6 +114,7 @@ const buildSubject = (type, businessName, recipientType) => {
 
   if (type === 'rescheduled') return `Your booking with ${businessName} was rescheduled`;
   if (type === 'cancelled') return `Your booking with ${businessName} was cancelled`;
+  if (type === 'refunded') return `Your payment to ${businessName} is being refunded`;
   if (type === 'status') return `Your booking with ${businessName} was updated`;
   return `Your booking with ${businessName} is confirmed`;
 };
@@ -127,11 +129,12 @@ const buildIntro = ({ type, serviceName, recipientType }) => {
 
   if (type === 'rescheduled') return `Your ${serviceName} booking has been rescheduled.`;
   if (type === 'cancelled') return `Your ${serviceName} booking has been cancelled.`;
+  if (type === 'refunded') return `Your payment arrived after the ${serviceName} slot was taken, so no booking was made. We are refunding you in full.`;
   if (type === 'status') return `Your ${serviceName} booking was updated.`;
   return `Your ${serviceName} booking is confirmed.`;
 };
 
-const buildCompanyEmailHtml = ({ title, eyebrow = 'BookMe', intro, rows, accent = '#7D57F5', notes, calendarUrl, footer }) => {
+const buildCompanyEmailHtml = ({ title, eyebrow = 'BookOps', intro, rows, accent = '#7D57F5', notes, calendarUrl, footer }) => {
   const detailRows = rows
     .filter((row) => row.value !== undefined && row.value !== null && row.value !== '')
     .map((row) => {
@@ -184,7 +187,7 @@ const buildCompanyEmailHtml = ({ title, eyebrow = 'BookMe', intro, rows, accent 
                 <tr>
                   <td style="padding:0 36px 28px; text-align:center;">
                     <div style="border-top:1px solid #f1f5f9; padding-top:20px;">
-                      <span style="font-size:12px; font-weight:700; color:#CBB8FF; letter-spacing:1.5px; text-transform:uppercase;">Powered by BookMe</span>
+                      <span style="font-size:12px; font-weight:700; color:#CBB8FF; letter-spacing:1.5px; text-transform:uppercase;">Powered by BookOps</span>
                     </div>
                   </td>
                 </tr>
@@ -249,15 +252,15 @@ const sendWithBrevo = async ({ to, subject, text, htmlContent, senderName, reply
 };
 
 const buildBookingMessage = ({ business, service, booking, type, recipientType }) => {
-  const businessName = business.businessName || business.name || 'BookMe';
+  const businessName = business.businessName || business.name || 'BookOps';
   const serviceName = service.name || 'appointment';
-  const appointmentTime = formatDateTime(booking, business.timezone);
+  const appointmentTime = formatDateTime(booking);
   const bookingStatus = String(booking.status || '').replace('_', ' ');
   const paymentStatus = String(booking.paymentStatus || 'not_required').replace('_', ' ');
   const amount = formatMoney(booking.amount || 0, booking.currency || 'inr');
   const intro = buildIntro({ type, serviceName, recipientType });
   const subject = buildSubject(type, businessName, recipientType);
-  const title = recipientType === 'provider' ? 'Booking update' : 'Booking confirmation';
+  const title = type === 'confirmed' && recipientType === 'customer' ? 'Booking confirmation' : 'Booking update';
 
   const rows = [
     { label: 'Business', value: businessName },
@@ -279,7 +282,7 @@ const buildBookingMessage = ({ business, service, booking, type, recipientType }
     booking.customerCalendarUrl ? `Calendar link: ${booking.customerCalendarUrl}` : '',
     '',
     recipientType === 'provider'
-      ? 'This notification was sent by BookMe.'
+      ? 'This notification was sent by BookOps.'
       : `Thank you for booking with ${businessName}.`,
   ].filter(Boolean).join('\n');
 
@@ -292,7 +295,7 @@ const buildBookingMessage = ({ business, service, booking, type, recipientType }
     notes: booking.notes,
     calendarUrl: recipientType === 'customer' ? booking.customerCalendarUrl : '',
     footer: recipientType === 'provider'
-      ? 'This notification was sent by BookMe because a customer booked through your booking page.'
+      ? 'This notification was sent by BookOps because a customer booked through your booking page.'
       : `Thank you for booking with ${businessName}. Please keep this email for your records.`,
   });
 
@@ -301,7 +304,7 @@ const buildBookingMessage = ({ business, service, booking, type, recipientType }
 
 export const sendTransactionalEmail = sendWithBrevo;
 
-export const sendBookingNotification = async ({ business, service, booking, type = 'confirmed' }) => {
+export const sendBookingNotification = async ({ business, service, booking, type = 'confirmed', recipientType }) => {
   const configStatus = getEmailConfigStatus();
   if (!configStatus.configured) {
     return {
@@ -315,7 +318,7 @@ export const sendBookingNotification = async ({ business, service, booking, type
     { email: business.email, type: 'provider' },
   ].filter((recipient, index, list) => (
     recipient.email && list.findIndex((candidate) => candidate.email === recipient.email) === index
-  ));
+  )).filter((recipient) => !recipientType || recipient.type === recipientType);
 
   const results = [];
   for (const recipient of recipients) {
@@ -329,7 +332,7 @@ export const sendBookingNotification = async ({ business, service, booking, type
 
     const result = await sendWithBrevo({
       to: recipient.email,
-      senderName: business.businessName || business.name || 'BookMe',
+      senderName: business.businessName || business.name || 'BookOps',
       replyTo: recipient.type === 'customer'
         ? { email: business.email, name: business.businessName || business.name || 'Provider' }
         : { email: booking.customerEmail, name: booking.customerName || 'Customer' },
@@ -342,7 +345,10 @@ export const sendBookingNotification = async ({ business, service, booking, type
 };
 
 export const sendOtpNotification = async ({ email, code, purpose }) => {
-  const title = purpose === 'registration' ? 'Verify your BookMe account' : 'Verify your booking email';
+  const title = {
+    registration: 'Verify your BookOps account',
+    password_reset: 'Reset your BookOps password',
+  }[purpose] || 'Verify your booking email';
   const intro = `Use this verification code to continue. The code expires in 10 minutes.`;
   const htmlContent = buildCompanyEmailHtml({
     title,
@@ -364,19 +370,19 @@ export const sendOtpNotification = async ({ email, code, purpose }) => {
 
 export const sendTestEmail = async (to) => {
   const htmlContent = buildCompanyEmailHtml({
-    title: 'BookMe email notifications are working',
-    intro: 'This is a test email from BookMe. Booking confirmation, provider alerts, and OTP verification emails will use this sender.',
+    title: 'BookOps email notifications are working',
+    intro: 'This is a test email from BookOps. Booking confirmation, provider alerts, and OTP verification emails will use this sender.',
     rows: [
       { label: 'Provider', value: 'Brevo' },
       { label: 'Status', value: 'Connected' },
     ],
-    footer: 'You can now send transactional emails from BookMe.',
+    footer: 'You can now send transactional emails from BookOps.',
   });
 
   return sendWithBrevo({
     to,
-    subject: 'BookMe email notifications are working',
-    text: 'This is a test email from BookMe. Booking confirmation, provider alerts, and OTP verification emails will use this sender.',
+    subject: 'BookOps email notifications are working',
+    text: 'This is a test email from BookOps. Booking confirmation, provider alerts, and OTP verification emails will use this sender.',
     htmlContent,
   });
 };

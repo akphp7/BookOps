@@ -1,10 +1,9 @@
 import logo from '../assets/logo.png';
-import hexagonLogo from '../assets/Hexagon Logo.png';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { ChevronDown, LogOut, Menu, X } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import { getMe } from '../api/auth';
-import { appLayoutStyles as s } from '../assets/dummyStyles';
+import { appLayoutStyles as s, demoStyles } from '../assets/dummyStyles';
 
 const navItems = [
   { to: '/', label: 'Dashboard' },
@@ -49,12 +48,32 @@ export default function AppLayout({ children }) {
 
   return (
     <div className={s.container}>
+      {user?.demoExpiresAt && (
+        <div className={demoStyles.banner}>
+          <span>
+            You are in a demo with sample data. It is deleted at{" "}
+            {new Date(user.demoExpiresAt).toLocaleTimeString("en-IN", {
+              hour: "numeric",
+              minute: "2-digit",
+            })}
+            .
+          </span>
+          <a
+            href={`/book/${user.slug}`}
+            target="_blank"
+            rel="noreferrer"
+            className={demoStyles.bannerLink}
+          >
+            Book as a customer
+          </a>
+        </div>
+      )}
       <header className={s.header}>
         <div className={s.headerInner}>
           {/* Logo */}
           <Link to="/" className={s.logoLink}>
-            <img src={logo} alt="BookMe" className={s.logoImg} />
-            <span className={s.logoText}>BookMe</span>
+            <img src={logo} alt="BookOps" className={s.logoImg} />
+            <span className={s.logoText}>BookOps</span>
           </Link>
 
           {/* Navigation - Desktop */}
@@ -158,14 +177,14 @@ export default function AppLayout({ children }) {
         <div className={s.footerCard}>
           <div className={s.footerCardTop}>
             <div className={s.footerBrandMark}>
-              <img src={logo} alt="BookMe" className={s.footerMiniLogo} />
-              <span className={s.footerBrandName}>BookMe</span>
+              <img src={logo} alt="BookOps" className={s.footerMiniLogo} />
+              <span className={s.footerBrandName}>BookOps</span>
             </div>
           </div>
           <div className={s.footerRule} />
           <div className={s.footerBottom}>
             <div className={s.footerLegalGroup}>
-              <span className={s.footerCopyright}>© 2026 BookMe. All rights reserved.</span>
+              <span className={s.footerCopyright}>© 2026 BookOps. All rights reserved.</span>
               <div className={s.footerLinks}>
                 <Link to="/privacy" className={s.footerLink}>
                   Privacy Policy
@@ -176,23 +195,10 @@ export default function AppLayout({ children }) {
                 </Link>
               </div>
             </div>
-            <div className={s.footerCreditWrapper}>
-              <a
-                href="https://hexagondigitalservices.com"
-                target="_blank"
-                rel="noreferrer"
-                className={s.footerCreditLink}
-              >
-                <img src={hexagonLogo} alt="Hexagon" className={s.footerCreditLogo} />
-                <span className={s.footerCreditText}>
-                  A <span className={s.footerCreditName}>Hexagon Digital Services</span> product
-                </span>
-              </a>
-            </div>
           </div>
         </div>
         <div className={s.footerWatermarkWrapper}>
-          <div className={s.footerLogoWatermark}>BookMe</div>
+          <div className={s.footerLogoWatermark}>BookOps</div>
         </div>
       </footer>
     </div>

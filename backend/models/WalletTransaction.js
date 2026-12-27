@@ -20,7 +20,7 @@ const walletTransactionSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['booking_payout', 'withdrawal_hold', 'withdrawal_reversal'],
+      enum: ['booking_payout', 'booking_reversal', 'withdrawal_hold', 'withdrawal_reversal'],
       required: true,
     },
     amount: {
@@ -48,6 +48,12 @@ const walletTransactionSchema = new mongoose.Schema(
 walletTransactionSchema.index(
   { bookingId: 1, type: 1 },
   { unique: true, partialFilterExpression: { bookingId: { $exists: true } } }
+);
+
+// One hold and at most one reversal per withdrawal.
+walletTransactionSchema.index(
+  { withdrawalId: 1, type: 1 },
+  { unique: true, partialFilterExpression: { withdrawalId: { $exists: true } } }
 );
 
 const WalletTransaction = mongoose.model('WalletTransaction', walletTransactionSchema);

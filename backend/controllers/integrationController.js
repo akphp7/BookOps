@@ -1,58 +1,54 @@
 import User from '../models/User.js';
 import { getEmailConfigStatus, sendTestEmail } from '../utils/bookingNotifications.js';
+import { AppError } from '../utils/errors.js';
 import { getGoogleAuthUrl, getGoogleTokens } from '../utils/googleCalendar.js';
+import { encryptSecret } from '../utils/secretBox.js';
+import { createGoogleState, readGoogleState } from '../utils/tokens.js';
 
 export const getGoogleConnectUrl = async (req, res) => {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET || !process.env.GOOGLE_REDIRECT_URI) {
-    return res.status(503).json({ message: 'Google Calendar is not configured yet' });
+    throw new AppError(503, 'Google Calendar is not configured yet');
   }
 
-  res.json({ url: getGoogleAuthUrl(req.user.id) });
+  res.json({ url: getGoogleAuthUrl(createGoogleState(req.user.id)) });
 };
 
 export const handleGoogleCallback = async (req, res) => {
+  const backToProfile = (result) => (
+    res.redirect(`${process.env.CLIENT_URL || 'http://localhost:5173'}/profile?calendar=${result}`)
+  );
+
   try {
-    const { code, state } = req.query;
+    // Throws unless we signed this state ourselves within the last 10 minutes.
+    const userId = readGoogleState(String(req.query.state || ''));
+    const tokens = await getGoogleTokens(String(req.query.code || ''));
+    if (!tokens.refresh_token) return backToProfile('missing-refresh-token');
 
-    if (!code || !state) {
-      return res.redirect(`${process.env.CLIENT_URL || 'http://localhost:5173'}/profile?calendar=failed`);
-    }
-
-    const tokens = await getGoogleTokens(code);
-
-    if (!tokens.refresh_token) {
-      return res.redirect(`${process.env.CLIENT_URL || 'http://localhost:5173'}/profile?calendar=missing-refresh-token`);
-    }
-
-    await User.findByIdAndUpdate(state, {
-      googleRefreshToken: tokens.refresh_token,
+    await User.findByIdAndUpdate(userId, {
+      googleRefreshToken: encryptSecret(tokens.refresh_token),
       googleCalendarConnected: true,
       googleCalendarId: 'primary',
     });
-
-    res.redirect(`${process.env.CLIENT_URL || 'http://localhost:5173'}/profile?calendar=connected`);
+    return backToProfile('connected');
   } catch (error) {
-    res.redirect(`${process.env.CLIENT_URL || 'http://localhost:5173'}/profile?calendar=failed`);
+    console.error('Google Calendar connection failed:', error.message);
+    return backToProfile('failed');
   }
 };
 
 export const getEmailStatus = async (req, res) => {
-  const status = getEmailConfigStatus();
-  res.json({ email: status });
+  res.json({ email: getEmailConfigStatus() });
 };
 
+// Only ever sends to the provider's own address, so it cannot be used to spam others.
 export const sendEmailTest = async (req, res) => {
+  const user = await User.findById(req.user.id).select('email');
+
+  let result;
   try {
-    const user = await User.findById(req.user.id).select('email');
-    const to = req.body.email || user?.email;
-
-    if (!to) {
-      return res.status(400).json({ message: 'A test email recipient is required' });
-    }
-
-    const result = await sendTestEmail(to);
-    res.json({ message: `Test email sent to ${to}`, result });
+    result = await sendTestEmail(user.email);
   } catch (error) {
-    res.status(503).json({ message: error.message });
+    throw new AppError(503, error.message);
   }
+  res.json({ message: `Test email sent to ${user.email}`, result });
 };

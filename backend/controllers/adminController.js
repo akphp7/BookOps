@@ -1,220 +1,127 @@
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import Booking from '../models/Booking.js';
 import User from '../models/User.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import Withdrawal from '../models/Withdrawal.js';
+import { AppError } from '../utils/errors.js';
+import { createAdminToken } from '../utils/tokens.js';
+import { optionalText, requireId, requireText } from '../utils/validate.js';
+import { changeWithdrawalStatus } from '../utils/withdrawals.js';
 
-const createAdminToken = (email) => {
-  return jwt.sign({ email, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '7d' });
-};
+const toTotals = (rows) => Object.fromEntries(rows.map((row) => [row._id, row.total]));
 
-const terminalWithdrawalStatuses = ['paid', 'rejected'];
-
-const sumByKey = (rows) => rows.reduce((acc, row) => ({ ...acc, [row._id]: row.total }), {});
+// Visitors' demos are pretend money, so they must not appear in real totals.
+const REAL_USERS = { demoExpiresAt: null };
+const notDemo = async () => ({
+  userId: { $nin: await User.find({ demoExpiresAt: { $ne: null } }).distinct('_id') },
+});
 
 const getAdminSummary = async () => {
-  const [usersCount, bookingTotals, walletTotals, withdrawalTotals] = await Promise.all([
-    User.countDocuments(),
+  const $match = await notDemo();
+  const [users, bookingTotals, walletTotals, withdrawalTotals] = await Promise.all([
+    User.countDocuments(REAL_USERS),
     Booking.aggregate([
+      { $match },
       {
         $group: {
           _id: null,
           count: { $sum: 1 },
-          paidBookings: {
-            $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, 1, 0] },
-          },
-          grossRevenue: {
-            $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$amount', 0] },
-          },
-          platformFees: {
-            $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$platformFeeAmount', 0] },
-          },
-          paidProviderPayouts: {
-            $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$providerPayoutAmount', 0] },
-          },
-          confirmedProviderPayouts: {
-            $sum: { $cond: [{ $eq: ['$status', 'confirmed'] }, '$providerPayoutAmount', 0] },
-          },
-          activeProviderPayouts: {
-            $sum: {
-              $cond: [
-                { $in: ['$status', ['cancelled', 'payment_failed']] },
-                0,
-                '$providerPayoutAmount',
-              ],
-            },
-          },
+          paidBookings: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, 1, 0] } },
+          grossRevenue: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$amount', 0] } },
+          platformFees: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$platformFeeAmount', 0] } },
         },
       },
     ]),
-    WalletTransaction.aggregate([
-      {
-        $group: {
-          _id: '$type',
-          total: { $sum: '$amount' },
-        },
-      },
-    ]),
-    Withdrawal.aggregate([
-      {
-        $group: {
-          _id: '$status',
-          total: { $sum: '$amount' },
-        },
-      },
-    ]),
+    WalletTransaction.aggregate([{ $match }, { $group: { _id: '$type', total: { $sum: '$amount' } } }]),
+    Withdrawal.aggregate([{ $match }, { $group: { _id: '$status', total: { $sum: '$amount' } } }]),
   ]);
 
-  const bookingSummary = bookingTotals[0] || {};
-  const walletMap = sumByKey(walletTotals);
-  const withdrawalMap = sumByKey(withdrawalTotals);
-  const paidProviderPayouts = bookingSummary.paidProviderPayouts || 0;
-  const confirmedProviderPayouts = bookingSummary.confirmedProviderPayouts || 0;
-  const activeProviderPayouts = bookingSummary.activeProviderPayouts || 0;
-  const walletEarned = walletMap.booking_payout || 0;
-  const heldWithdrawals = walletMap.withdrawal_hold || 0;
-  const reversedWithdrawals = walletMap.withdrawal_reversal || 0;
-  const providerPayouts = Math.max(
-    paidProviderPayouts,
-    confirmedProviderPayouts,
-    activeProviderPayouts,
-    walletEarned,
-  );
-  const pendingWithdrawals = (withdrawalMap.pending || 0) + (withdrawalMap.processing || 0);
-  const paidWithdrawals = withdrawalMap.paid || 0;
-  const usersAvailableBalance = Math.max(0, walletEarned - heldWithdrawals + reversedWithdrawals);
-  const walletWithdrawalHold = usersAvailableBalance + pendingWithdrawals;
-  const bookingWithdrawalHold = Math.max(0, providerPayouts - paidWithdrawals);
+  const bookings = bookingTotals[0] || {};
+  const ledger = toTotals(walletTotals);
+  const withdrawals = toTotals(withdrawalTotals);
+
+  // The ledger is the only source for money owed to providers.
+  const providerPayouts = (ledger.booking_payout || 0) - (ledger.booking_reversal || 0);
+  const held = (ledger.withdrawal_hold || 0) - (ledger.withdrawal_reversal || 0);
+  const pendingWithdrawals = (withdrawals.pending || 0) + (withdrawals.processing || 0);
+  const usersAvailableBalance = Math.max(0, providerPayouts - held);
 
   return {
-    users: usersCount,
-    bookings: bookingSummary.count || 0,
-    paidBookings: bookingSummary.paidBookings || 0,
-    grossRevenue: bookingSummary.grossRevenue || 0,
-    platformFees: bookingSummary.platformFees || 0,
+    users,
+    bookings: bookings.count || 0,
+    paidBookings: bookings.paidBookings || 0,
+    grossRevenue: bookings.grossRevenue || 0,
+    platformFees: bookings.platformFees || 0,
     providerPayouts,
-    walletEarned,
     usersAvailableBalance,
     pendingWithdrawals,
-    paidWithdrawals,
-    withdrawalHolds: Math.max(walletWithdrawalHold, bookingWithdrawalHold),
+    paidWithdrawals: withdrawals.paid || 0,
+    // Provider money the platform is still holding.
+    withdrawalHolds: usersAvailableBalance + pendingWithdrawals,
   };
+};
+
+// Compares in constant time, so response time gives nothing away.
+const isSameText = (a, b) => {
+  const digest = (text) => crypto.createHash('sha256').update(text).digest();
+  return crypto.timingSafeEqual(digest(a), digest(b));
 };
 
 const isAdminPasswordValid = async (password) => {
   if (process.env.ADMIN_PASSWORD_HASH) {
     return bcrypt.compare(password, process.env.ADMIN_PASSWORD_HASH);
   }
-
-  return password === process.env.ADMIN_PASSWORD;
+  return isSameText(password, process.env.ADMIN_PASSWORD);
 };
 
 export const loginAdmin = async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
-
-    if (!adminEmail || (!process.env.ADMIN_PASSWORD && !process.env.ADMIN_PASSWORD_HASH)) {
-      return res.status(503).json({ message: 'Admin login is not configured' });
-    }
-
-    if (!email || !password || email.toLowerCase().trim() !== adminEmail) {
-      return res.status(401).json({ message: 'Invalid admin credentials' });
-    }
-
-    const passwordValid = await isAdminPasswordValid(password);
-    if (!passwordValid) {
-      return res.status(401).json({ message: 'Invalid admin credentials' });
-    }
-
-    res.json({
-      message: 'Admin logged in successfully',
-      token: createAdminToken(adminEmail),
-      admin: { email: adminEmail },
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+  const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+  if (!adminEmail || (!process.env.ADMIN_PASSWORD && !process.env.ADMIN_PASSWORD_HASH)) {
+    throw new AppError(503, 'Admin login is not configured');
   }
+
+  const { email, password } = req.body || {};
+  const passwordValid = typeof password === 'string' && await isAdminPasswordValid(password);
+  const emailValid = typeof email === 'string' && email.toLowerCase().trim() === adminEmail;
+  if (!passwordValid || !emailValid) {
+    throw new AppError(401, 'Invalid admin credentials');
+  }
+
+  res.json({
+    message: 'Admin logged in successfully',
+    token: createAdminToken(adminEmail),
+    admin: { email: adminEmail },
+  });
 };
 
 export const getAdminDashboard = async (req, res) => {
-  try {
-    const [
-      users,
-      summary,
-      withdrawals,
-      recentBookings,
-    ] = await Promise.all([
-      User.find().select('name email businessName slug payoutDetails createdAt').sort({ createdAt: -1 }).limit(100),
-      getAdminSummary(),
-      Withdrawal.find().populate('userId', 'name email businessName').sort({ createdAt: -1 }).limit(50),
-      Booking.find({ paymentStatus: 'paid' })
-        .populate('userId', 'name email businessName')
-        .populate('serviceId', 'name')
-        .sort({ updatedAt: -1 })
-        .limit(10),
-    ]);
+  const realOnly = await notDemo();
+  const [users, summary, withdrawals, recentBookings] = await Promise.all([
+    User.find(REAL_USERS).select('name email businessName slug payoutDetails createdAt').sort({ createdAt: -1 }).limit(100),
+    getAdminSummary(),
+    Withdrawal.find(realOnly).populate('userId', 'name email businessName').sort({ createdAt: -1 }).limit(50),
+    Booking.find({ ...realOnly, paymentStatus: 'paid' })
+      .populate('userId', 'name email businessName')
+      .populate('serviceId', 'name')
+      .sort({ updatedAt: -1 })
+      .limit(10),
+  ]);
 
-    res.json({
-      summary,
-      users,
-      withdrawals,
-      recentBookings,
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  res.json({ summary, users, withdrawals, recentBookings });
 };
 
 export const updateWithdrawalStatus = async (req, res) => {
-  try {
-    const { status, adminNote } = req.body;
-    const allowedStatuses = ['pending', 'processing', 'paid', 'rejected'];
+  const withdrawalId = requireId(req.params.id, 'Withdrawal id');
+  const status = requireText(req.body?.status, 'Status');
+  const adminNote = optionalText(req.body?.adminNote, 'Note');
 
-    if (!allowedStatuses.includes(status)) {
-      return res.status(400).json({ message: 'Invalid withdrawal status' });
-    }
+  await changeWithdrawalStatus({ withdrawalId, status, adminNote });
 
-    const withdrawal = await Withdrawal.findById(req.params.id);
-    if (!withdrawal) {
-      return res.status(404).json({ message: 'Withdrawal not found' });
-    }
+  const [withdrawal, summary] = await Promise.all([
+    Withdrawal.findById(withdrawalId).populate('userId', 'name email businessName'),
+    getAdminSummary(),
+  ]);
 
-    if (terminalWithdrawalStatuses.includes(withdrawal.status)) {
-      return res.status(400).json({
-        message: `Withdrawal is already ${withdrawal.status} and cannot be changed`,
-      });
-    }
-
-    if (status === 'rejected' && withdrawal.status !== 'rejected') {
-      const existingReversal = await WalletTransaction.findOne({
-        withdrawalId: withdrawal._id,
-        type: 'withdrawal_reversal',
-      });
-
-      if (!existingReversal) {
-        await WalletTransaction.create({
-          userId: withdrawal.userId,
-          withdrawalId: withdrawal._id,
-          type: 'withdrawal_reversal',
-          amount: withdrawal.amount,
-          status: 'reversed',
-          description: 'Withdrawal rejected and funds returned',
-        });
-      }
-    }
-
-    withdrawal.status = status;
-    withdrawal.adminNote = adminNote || withdrawal.adminNote;
-    await withdrawal.save();
-    const [summary] = await Promise.all([
-      getAdminSummary(),
-      withdrawal.populate('userId', 'name email businessName'),
-    ]);
-
-    res.json({ message: `Withdrawal marked as ${status}`, withdrawal, summary });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  res.json({ message: `Withdrawal marked as ${status}`, withdrawal, summary });
 };

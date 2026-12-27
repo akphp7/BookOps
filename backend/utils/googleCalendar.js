@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 import { buildCustomerCalendarUrl } from './calendarLink.js';
+import { decryptSecret } from './secretBox.js';
 
 const getOAuthClient = () => {
   return new google.auth.OAuth2(
@@ -9,14 +10,14 @@ const getOAuthClient = () => {
   );
 };
 
-export const getGoogleAuthUrl = (userId) => {
+export const getGoogleAuthUrl = (state) => {
   const oauth2Client = getOAuthClient();
 
   return oauth2Client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
     scope: ['https://www.googleapis.com/auth/calendar.events'],
-    state: String(userId),
+    state,
   });
 };
 
@@ -34,7 +35,7 @@ export const createBookingCalendarEvent = async ({ business, service, booking })
   }
 
   const oauth2Client = getOAuthClient();
-  oauth2Client.setCredentials({ refresh_token: business.googleRefreshToken });
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(business.googleRefreshToken) });
 
   const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
   const summary = `${service.name} - ${booking.customerName}`;
@@ -89,7 +90,7 @@ export const updateBookingCalendarEvent = async ({ business, service, booking })
   }
 
   const oauth2Client = getOAuthClient();
-  oauth2Client.setCredentials({ refresh_token: business.googleRefreshToken });
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(business.googleRefreshToken) });
 
   const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
   const summary = `${service.name} - ${booking.customerName}`;
@@ -139,7 +140,7 @@ export const cancelBookingCalendarEvent = async ({ business, booking }) => {
   }
 
   const oauth2Client = getOAuthClient();
-  oauth2Client.setCredentials({ refresh_token: business.googleRefreshToken });
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(business.googleRefreshToken) });
 
   const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
   await calendar.events.patch({

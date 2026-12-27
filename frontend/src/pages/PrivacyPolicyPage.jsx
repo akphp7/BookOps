@@ -9,8 +9,8 @@ export default function PrivacyPolicyPage() {
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-slate-100">
         <div className="mx-auto max-w-4xl flex items-center justify-between px-6 py-4">
           <Link to="/" className="flex items-center gap-2.5">
-            <img src={logo} alt="BookMe" className="h-8 w-auto" />
-            <span className="custom-brand-font text-[22px] text-slate-900 tracking-tight">BookMe</span>
+            <img src={logo} alt="BookOps" className="h-8 w-auto" />
+            <span className="custom-brand-font text-[22px] text-slate-900 tracking-tight">BookOps</span>
           </Link>
           <Link
             to="/"
@@ -40,7 +40,7 @@ export default function PrivacyPolicyPage() {
           <section>
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">1. Introduction</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
-              Welcome to BookMe ("we," "our," or "us"). We are committed to protecting your personal
+              Welcome to BookOps ("we," "our," or "us"). We are committed to protecting your personal
               information and your right to privacy. This Privacy Policy explains how we collect, use,
               disclose, and safeguard your information when you use our web application and related
               services (collectively, the "Service").
@@ -89,7 +89,7 @@ export default function PrivacyPolicyPage() {
           <section>
             <h2 className="text-xl font-extrabold text-slate-900 mb-3">5. Google API Services — Limited Use Disclosure</h2>
             <p className="text-[15px] text-slate-600 leading-relaxed">
-              BookMe's use and transfer of information received from Google APIs adheres to the{" "}
+              BookOps' use and transfer of information received from Google APIs adheres to the{" "}
               <a
                 href="https://developers.google.com/terms/api-services-user-data-policy"
                 target="_blank"
@@ -150,19 +150,6 @@ export default function PrivacyPolicyPage() {
               We may update this Privacy Policy from time to time. We will notify you of any changes by
               updating the "Last updated" date at the top of this page. We encourage you to review this
               Privacy Policy periodically for any changes.
-            </p>
-          </section>
-
-          <section>
-            <h2 className="text-xl font-extrabold text-slate-900 mb-3">11. Contact Us</h2>
-            <p className="text-[15px] text-slate-600 leading-relaxed">
-              If you have questions or concerns about this Privacy Policy, please contact us at:{" "}
-              <a
-                href="mailto:support@hexagondigitalservices.com"
-                className="text-[#7D57F5] font-semibold hover:underline"
-              >
-                support@hexagondigitalservices.com
-              </a>
             </p>
           </section>
         </div>

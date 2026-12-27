@@ -64,7 +64,7 @@ Add database name after the cluster URL.
 Example:
 
 ```text
-mongodb+srv://<username>:<password>@<cluster-url>/BookMee?retryWrites=true&w=majority
+mongodb+srv://<username>:<password>@<cluster-url>/bookops?retryWrites=true&w=majority
 ```
 
 ## 6. Add MongoDB URL
@@ -86,7 +86,7 @@ Replace the placeholder with your own MongoDB URL.
 Example:
 
 ```js
-await mongoose.connect("mongodb+srv://username:password@cluster-url/BookMee?retryWrites=true&w=majority")
+await mongoose.connect("mongodb+srv://username:password@cluster-url/bookops?retryWrites=true&w=majority")
 ```
 
 
@@ -126,7 +126,7 @@ BREVO_API_KEY=
 BREVO_SENDER_EMAIL=
 
 # Brevo sender name
-BREVO_SENDER_NAME=BookMe
+BREVO_SENDER_NAME=BookOps
 
 # Optional fallback sender
 EMAIL_FROM=

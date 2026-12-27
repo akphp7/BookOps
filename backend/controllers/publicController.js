@@ -1,19 +1,43 @@
+import crypto from 'crypto';
 import Booking from '../models/Booking.js';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
+import { failPendingBooking } from '../utils/bookingLifecycle.js';
 import { buildCustomerCalendarUrl } from '../utils/calendarLink.js';
-import { createBookingCalendarEvent } from '../utils/googleCalendar.js';
-import { sendBookingNotification } from '../utils/bookingNotifications.js';
-import { requestEmailOtp, verifyEmailOtp } from '../utils/emailOtp.js';
-import { generateSlots } from '../utils/slotGenerator.js';
-import { getStripe, toStripeAmount } from '../utils/stripe.js';
+import { abandonCheckout, applyCheckoutSession, createCheckoutSession } from '../utils/checkout.js';
+import { checkEmailOtp, requestEmailOtp, useEmailOtp } from '../utils/emailOtp.js';
+import { isDemo } from '../utils/demo.js';
+import { AppError } from '../utils/errors.js';
 import { calculatePlatformSplit } from '../utils/money.js';
-import { timesOverlap } from '../utils/overlap.js';
-import { createBookingPayoutTransaction } from '../utils/wallet.js';
+import { addToOutbox, bookingEmails } from '../utils/outbox.js';
+import { getPaymentsFor, getPaymentsForBooking } from '../utils/payments.js';
+import { countFreeSlots, findOfferedSlot, generateSlots } from '../utils/slotGenerator.js';
+import { createBookingIfSlotFree, HOLD_WINDOW_MS } from '../utils/slotLock.js';
+import { toStripeAmount } from '../utils/stripe.js';
+import {
+  optionalText, requireDate, requireEmail, requireId, requireText, requireTime,
+} from '../utils/validate.js';
 
 const getBusinessBySlug = async (slug) => {
-  return User.findOne({ slug }).select('-password');
+  const business = await User.findOne({ slug }) || await User.findOne({ previousSlugs: slug });
+  if (!business) throw new AppError(404, 'Business not found');
+  return business;
 };
+
+const getActiveService = async (business, serviceId) => {
+  const service = await Service.findOne({
+    _id: requireId(serviceId, 'Service'),
+    userId: business._id,
+    isActive: true,
+    isDeleted: { $ne: true },
+  });
+  if (!service) throw new AppError(404, 'Service not found');
+  return service;
+};
+
+// Demo codes are shown on the screen, so they prove nothing about the email
+// address. A separate purpose keeps them from working for a real business.
+const getOtpPurpose = (business) => (isDemo(business) ? 'demo_booking' : 'booking');
 
 const toPublicBusiness = (business) => ({
   id: business._id,
@@ -25,375 +49,176 @@ const toPublicBusiness = (business) => ({
   brandAccent: business.brandAccent,
   timezone: business.timezone,
   googleCalendarConnected: business.googleCalendarConnected,
+  isDemo: isDemo(business),
+  usesDemoPayments: business.usesDemoPayments,
 });
 
-const holdWindowStart = () => new Date(Date.now() - 30 * 60 * 1000);
-
-const findActiveSlotBookings = ({ userId, date }) => {
-  return Booking.find({
-    userId,
-    date,
-    $or: [
-      { status: 'confirmed' },
-      {
-        status: 'pending_payment',
-        createdAt: { $gte: holdWindowStart() },
-      },
-    ],
-  });
-};
+// Only what the confirmation screen needs. The full record stays private.
+const toPublicBooking = (booking) => ({
+  serviceId: booking.serviceId,
+  date: booking.date,
+  startTime: booking.startTime,
+  endTime: booking.endTime,
+  status: booking.status,
+  paymentStatus: booking.paymentStatus,
+  customerCalendarUrl: booking.customerCalendarUrl,
+});
 
 export const getPublicBusiness = async (req, res) => {
-  try {
-    const business = await getBusinessBySlug(req.params.slug);
+  const business = await getBusinessBySlug(req.params.slug);
+  const services = await Service.find({
+    userId: business._id,
+    isActive: true,
+    isDeleted: { $ne: true },
+  }).sort({ name: 1 });
 
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
-
-    const services = await Service.find({
-      userId: business._id,
-      isActive: true,
-      isDeleted: { $ne: true },
-    }).sort({ name: 1 });
-    res.json({ business: toPublicBusiness(business), services });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  res.json({ business: toPublicBusiness(business), services });
 };
 
 export const getPublicSlots = async (req, res) => {
-  try {
-    const { date, serviceId } = req.query;
+  const date = requireDate(req.query.date);
+  const business = await getBusinessBySlug(req.params.slug);
+  const service = await getActiveService(business, req.query.serviceId);
 
-    if (!date || !serviceId) {
-      return res.status(400).json({ message: 'Date and service are required' });
-    }
+  res.json({ slots: await generateSlots({ business, service, date }) });
+};
 
-    const business = await getBusinessBySlug(req.params.slug);
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
+export const getPublicDays = async (req, res) => {
+  const business = await getBusinessBySlug(req.params.slug);
+  const service = await getActiveService(business, req.query.serviceId);
 
-    const service = await Service.findOne({
-      _id: serviceId,
-      userId: business._id,
-      isActive: true,
-      isDeleted: { $ne: true },
-    });
-    if (!service) {
-      return res.status(404).json({ message: 'Service not found' });
-    }
-
-    const slots = await generateSlots({ userId: business._id, service, date });
-    res.json({ slots });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  res.json({ days: await countFreeSlots({ business, service, days: 7 }) });
 };
 
 export const requestPublicBookingOtp = async (req, res) => {
-  try {
-    const { customerEmail } = req.body;
-    const normalizedEmail = customerEmail?.toLowerCase().trim();
+  const email = requireEmail(req.body?.customerEmail, 'Customer email');
+  const business = await getBusinessBySlug(req.params.slug);
 
-    if (!normalizedEmail) {
-      return res.status(400).json({ message: 'Customer email is required' });
-    }
-
-    const business = await getBusinessBySlug(req.params.slug);
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
-
-    const result = await requestEmailOtp({ email: normalizedEmail, purpose: 'booking' });
-    res.json({ message: 'Verification code sent', result });
-  } catch (error) {
-    res.status(503).json({ message: error.message });
-  }
+  const result = await requestEmailOtp({
+    email,
+    purpose: getOtpPurpose(business),
+    showInstead: isDemo(business),
+  });
+  res.json({ message: 'Verification code sent', result });
 };
 
 export const verifyPublicBookingOtp = async (req, res) => {
-  try {
-    const { customerEmail, emailOtp } = req.body;
-    
-    if (!customerEmail || !emailOtp) {
-      return res.status(400).json({ message: 'Email and OTP are required' });
-    }
-
-    const otpResult = await verifyEmailOtp({
-      email: customerEmail,
-      purpose: 'booking',
-      code: emailOtp,
-      consume: false,
-    });
-
-    if (!otpResult.verified) {
-      return res.status(400).json({ message: otpResult.reason || 'Invalid OTP' });
-    }
-
-    res.json({ message: 'OTP verified' });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  const business = await getBusinessBySlug(req.params.slug);
+  await checkEmailOtp({
+    email: requireEmail(req.body?.customerEmail),
+    purpose: getOtpPurpose(business),
+    code: requireText(req.body?.emailOtp, 'OTP', { max: 6 }),
+  });
+  res.json({ message: 'OTP verified' });
 };
 
 export const createPublicBooking = async (req, res) => {
-  try {
-    const { serviceId, customerName, customerEmail, customerAvatar, date, startTime, endTime, notes, emailOtp } = req.body;
+  const body = req.body || {};
 
-    if (!serviceId || !customerName || !customerEmail || !date || !startTime || !endTime) {
-      return res.status(400).json({ message: 'All booking fields are required' });
-    }
+  // 1. Clean the input.
+  const customerName = requireText(body.customerName, 'Name', { max: 100 });
+  const customerEmail = requireEmail(body.customerEmail);
+  const date = requireDate(body.date);
+  const requestedStart = requireTime(body.startTime, 'Start time');
+  const notes = optionalText(body.notes, 'Notes');
+  const code = requireText(body.emailOtp, 'Email verification code', { max: 6 });
+  const customerAvatar = /^A\d{1,2}\.png$/.test(body.customerAvatar) ? body.customerAvatar : 'A1.png';
 
-    const normalizedCustomerEmail = customerEmail.toLowerCase().trim();
+  // 2. Work out the slot and the price ourselves. The browser only says which one it wants.
+  const business = await getBusinessBySlug(req.params.slug);
+  const service = await getActiveService(business, body.serviceId);
+  const slot = await findOfferedSlot({ business, service, date, startTime: requestedStart });
+  if (!slot) throw new AppError(400, 'This service cannot be booked at that time');
 
-    const business = await getBusinessBySlug(req.params.slug);
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
+  const amount = toStripeAmount(service.price);
+  const isPaid = amount > 0;
+  const payments = isPaid ? getPaymentsFor(business) : null;
+  if (isPaid && !payments) throw new AppError(503, 'Stripe payments are not configured yet');
 
-    const service = await Service.findOne({
-      _id: serviceId,
+  // 3. Is this really the customer's email address?
+  const otpId = await checkEmailOtp({ email: customerEmail, purpose: getOtpPurpose(business), code });
+
+  // 4. Take the slot, spend the code and queue the emails: all of it or none of it.
+  const details = { date, ...slot, customerName, customerEmail, notes };
+  const booking = await createBookingIfSlotFree({
+    userId: business._id,
+    date,
+    ...slot,
+    data: {
+      ...details,
       userId: business._id,
-      isActive: true,
-      isDeleted: { $ne: true },
-    });
-    if (!service) {
-      return res.status(404).json({ message: 'Service not found' });
-    }
-
-    const bookings = await findActiveSlotBookings({ userId: business._id, date });
-
-    const hasConflict = bookings.some((booking) => (
-      timesOverlap(startTime, endTime, booking.startTime, booking.endTime)
-    ));
-
-    if (hasConflict) {
-      return res.status(409).json({ message: 'That slot is no longer available' });
-    }
-
-    const otpResult = await verifyEmailOtp({
-      email: normalizedCustomerEmail,
-      purpose: 'booking',
-      code: emailOtp,
-      consume: true,
-    });
-
-    if (!otpResult.verified) {
-      return res.status(400).json({ message: otpResult.reason || 'Email verification is required' });
-    }
-
-    const amount = toStripeAmount(service.price);
-    const { platformFeeAmount, providerPayoutAmount } = calculatePlatformSplit(amount);
-    const currency = 'inr';
-    const stripe = amount > 0 ? getStripe() : null;
-
-    if (amount > 0 && !stripe) {
-      return res.status(503).json({ message: 'Stripe payments are not configured yet' });
-    }
-
-    const customerCalendarUrl = buildCustomerCalendarUrl({
-      business,
-      service,
-      booking: { date, startTime, endTime, customerName, customerEmail: normalizedCustomerEmail, notes },
-    });
-
-    const booking = await Booking.create({
-      userId: business._id,
-      serviceId,
-      customerName,
-      customerEmail: normalizedCustomerEmail,
-      customerAvatar: customerAvatar || 'A1.png',
-      date,
-      startTime,
-      endTime,
-      notes: notes || '',
+      serviceId: service._id,
+      customerAvatar,
       amount,
-      platformFeeAmount,
-      providerPayoutAmount,
-      payoutStatus: amount > 0 ? 'pending' : 'not_required',
-      currency,
-      paymentStatus: amount > 0 ? 'pending' : 'not_required',
-      status: amount > 0 ? 'pending_payment' : 'confirmed',
-      customerCalendarUrl,
-    });
-
-    if (amount === 0) {
-      try {
-        const calendarResult = await createBookingCalendarEvent({ business, service, booking });
-        booking.googleEventId = calendarResult.googleEventId || '';
-        booking.customerCalendarUrl = calendarResult.customerCalendarUrl;
-        await booking.save();
-      } catch (calendarError) {
-        booking.customerCalendarUrl = customerCalendarUrl;
-        await booking.save();
+      ...calculatePlatformSplit(amount),
+      currency: 'inr',
+      paymentProvider: business.usesDemoPayments ? 'demo' : 'stripe',
+      status: isPaid ? 'pending_payment' : 'confirmed',
+      paymentStatus: isPaid ? 'pending' : 'not_required',
+      payoutStatus: isPaid ? 'pending' : 'not_required',
+      holdExpiresAt: isPaid ? new Date(Date.now() + HOLD_WINDOW_MS) : undefined,
+      accessToken: crypto.randomBytes(24).toString('hex'),
+      customerCalendarUrl: buildCustomerCalendarUrl({ business, service, booking: details }),
+    },
+    alongside: async (session, created) => {
+      await useEmailOtp(otpId, session);
+      if (!isPaid) {
+        await addToOutbox(session, [
+          { type: 'calendar_sync', bookingId: created._id },
+          ...bookingEmails(created._id, 'confirmed'),
+        ]);
       }
-
-      let emailResult = { sent: 'processing' };
-      sendBookingNotification({ business, service, booking, type: 'confirmed' })
-        .catch(emailError => console.error('Booking confirmation email failed:', emailError.message));
-
-      return res.status(201).json({
-        message: 'Booking confirmed',
-        booking,
-        customerCalendarUrl: booking.customerCalendarUrl,
-        email: emailResult,
-      });
-    }
-
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      payment_method_types: ['card'],
-      customer_email: normalizedCustomerEmail,
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency,
-            unit_amount: amount,
-            product_data: {
-              name: service.name,
-              description: `${date} ${startTime}-${endTime}`,
-            },
-          },
-        },
-      ],
-      metadata: {
-        bookingId: String(booking._id),
-      },
-      success_url: `${clientUrl}/booking/success?session_id={CHECKOUT_SESSION_ID}&slug=${business.slug}`,
-      cancel_url: `${clientUrl}/booking/cancelled?booking_id=${booking._id}&slug=${business.slug}`,
-    });
-
-    booking.stripeSessionId = session.id;
-    await booking.save();
-
-    res.status(201).json({
-      message: 'Continue to payment',
-      bookingId: booking._id,
-      checkoutUrl: session.url,
-    });
-  } catch (error) {
-    const errorMsg = error.type?.includes('Stripe') ? (error.raw?.message || error.message) : 'Server error: ' + error.message;
-    res.status(error.statusCode || 500).json({ message: errorMsg, error: error.message });
-  }
-};
-
-const confirmPaidBooking = async ({ booking, business, service, session }) => {
-  if (booking.status === 'confirmed' && booking.paymentStatus === 'paid') {
-    return booking;
-  }
-
-  const conflictingBookings = await Booking.find({
-    _id: { $ne: booking._id },
-    userId: booking.userId,
-    date: booking.date,
-    status: 'confirmed',
+    },
   });
 
-  const hasConflict = conflictingBookings.some((candidate) => (
-    timesOverlap(booking.startTime, booking.endTime, candidate.startTime, candidate.endTime)
-  ));
-
-  if (hasConflict) {
-    booking.status = 'payment_failed';
-    booking.paymentStatus = 'failed';
-    await booking.save();
-    throw new Error('This slot is no longer available. No booking was created.');
+  if (!isPaid) {
+    return res.status(201).json({
+      message: 'Booking confirmed',
+      booking: toPublicBooking(booking),
+      customerCalendarUrl: booking.customerCalendarUrl,
+      email: { sent: 'processing' },
+    });
   }
 
-  booking.status = 'confirmed';
-  booking.paymentStatus = 'paid';
-  booking.payoutStatus = booking.providerPayoutAmount > 0 ? 'available' : 'not_required';
-
+  // 5. Send the customer to the payment page. If that fails, give the slot back at once.
+  let checkout;
   try {
-    const calendarResult = await createBookingCalendarEvent({ business, service, booking });
-    booking.googleEventId = calendarResult.googleEventId || '';
-    booking.customerCalendarUrl = calendarResult.customerCalendarUrl || booking.customerCalendarUrl;
-  } catch (calendarError) {
-    console.error('Google Calendar confirmation failed:', calendarError.message);
+    checkout = await createCheckoutSession({ payments, booking, business, service });
+  } catch (error) {
+    await failPendingBooking(booking._id);
+    throw error;
   }
+  await Booking.updateOne({ _id: booking._id }, { stripeSessionId: checkout.id });
 
-  await booking.save();
-  await createBookingPayoutTransaction({
-    booking,
-    description: `Booking payment from ${booking.customerName || 'Customer'}`,
-  });
-
-  sendBookingNotification({ business, service, booking, type: 'confirmed' })
-    .catch(emailError => console.error('Booking confirmation email failed:', emailError.message));
-
-  return booking;
+  return res.status(201).json({ message: 'Continue to payment', checkoutUrl: checkout.url });
 };
 
+// The success page asks here. The long random session id is what proves access.
 export const getBookingStatus = async (req, res) => {
-  try {
-    const { session_id: sessionId, booking_id: bookingId } = req.query;
-    const query = sessionId ? { stripeSessionId: sessionId } : { _id: bookingId };
+  const stripeSessionId = requireText(req.query.session_id, 'Payment session');
+  const booking = await Booking.findOne({ stripeSessionId }).select('status paymentStatus paymentProvider');
+  if (!booking) throw new AppError(404, 'Booking not found');
 
-    if (!sessionId && !bookingId) {
-      return res.status(400).json({ message: 'Booking identifier is required' });
+  const isSettled = ['paid', 'refund_pending', 'refunded'].includes(booking.paymentStatus);
+  if (!isSettled) {
+    const payments = getPaymentsForBooking(booking);
+    if (!payments) throw new AppError(503, 'Stripe payments are not configured yet');
+
+    const result = await applyCheckoutSession(await payments.checkout.sessions.retrieve(stripeSessionId));
+    if (result === 'unpaid' || result === 'expired') {
+      throw new AppError(402, 'Payment was not completed. No booking was created.');
     }
-
-    let booking = await Booking.findOne(query).populate('serviceId', 'name duration price');
-    if (!booking) {
-      return res.status(404).json({ message: 'Booking not found' });
-    }
-
-    if (sessionId && booking.status === 'pending_payment') {
-      const stripe = getStripe();
-      if (!stripe) {
-        return res.status(503).json({ message: 'Stripe payments are not configured yet' });
-      }
-
-      const session = await stripe.checkout.sessions.retrieve(sessionId);
-      if (session.payment_status !== 'paid') {
-        booking.status = 'payment_failed';
-        booking.paymentStatus = 'failed';
-        await booking.save();
-        return res.status(402).json({ message: 'Payment was not successful. No booking was created.', booking });
-      }
-
-      const [business, service] = await Promise.all([
-        User.findById(booking.userId),
-        Service.findById(booking.serviceId),
-      ]);
-
-      if (!business || !service) {
-        return res.status(404).json({ message: 'Booking business or service was not found' });
-      }
-
-      await confirmPaidBooking({ booking, business, service, session });
-      booking = await Booking.findById(booking._id).populate('serviceId', 'name duration price');
-    }
-
-    res.json({ booking });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
   }
+
+  const latest = await Booking.findById(booking._id).populate('serviceId', 'name duration price');
+  res.json({ booking: toPublicBooking(latest) });
 };
 
 export const cancelPublicBookingPayment = async (req, res) => {
-  try {
-    const { booking_id: bookingId } = req.body;
-
-    if (!bookingId) {
-      return res.status(400).json({ message: 'Booking identifier is required' });
-    }
-
-    const booking = await Booking.findOne({ _id: bookingId, status: 'pending_payment' });
-    if (!booking) {
-      return res.json({ message: 'No pending booking to cancel' });
-    }
-
-    booking.status = 'payment_failed';
-    booking.paymentStatus = 'failed';
-    await booking.save();
-
-    res.json({ message: 'Payment was not completed. No booking was created.' });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  const cancelled = await abandonCheckout(requireText(req.body?.token, 'Booking token'));
+  res.json({
+    message: cancelled
+      ? 'Payment was not completed. No booking was created.'
+      : 'No pending booking to cancel',
+  });
 };

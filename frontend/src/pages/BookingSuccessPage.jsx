@@ -4,6 +4,16 @@ import { getPublicBookingStatus } from "../api/public";
 import { BadgeCheck, Calendar, CalendarDays, ArrowLeft } from "lucide-react";
 import { bookingSuccessPageStyles as s } from "../assets/dummyStyles";
 
+const getStatusMessage = ({ status, paymentStatus }) => {
+  if (status === "confirmed" && paymentStatus === "paid") {
+    return "Payment received. Your booking is confirmed.";
+  }
+  if (paymentStatus === "refund_pending" || paymentStatus === "refunded") {
+    return "This slot is no longer booked for you. Your payment is being refunded in full.";
+  }
+  return "We could not verify the payment. No booking was created.";
+};
+
 export default function BookingSuccessPage() {
   const [searchParams] = useSearchParams();
   const [booking, setBooking] = useState(null);
@@ -26,9 +36,7 @@ export default function BookingSuccessPage() {
         });
         setBooking(data.booking);
         setMessage(
-          data.booking.status === "confirmed" && data.booking.paymentStatus === "paid"
-            ? "Payment received. Your booking is confirmed."
-            : "We could not verify the payment. No booking was created.",
+          getStatusMessage(data.booking),
         );
       } catch (error) {
         setMessage(

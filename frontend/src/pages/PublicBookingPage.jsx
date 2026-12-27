@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import {
   createPublicBooking,
   getPublicBusiness,
+  getPublicDays,
   getPublicSlots,
   requestPublicBookingOtp,
   verifyPublicBookingOtp,
@@ -46,11 +47,14 @@ import A13 from "../assets/avatars/A13.png";
 import A15 from "../assets/avatars/A15.png";
 import A16 from "../assets/avatars/A16.png";
 import {
+  demoStyles,
   getBrandThemeStyle,
   publicBookingPageStyles as s,
 } from "../assets/dummyStyles";
 
-const today = new Date().toISOString().slice(0, 10);
+// The visitor's own date. toISOString() would give the UTC date, which is still
+// "yesterday" in India until 5:30 in the morning.
+const today = new Intl.DateTimeFormat("en-CA").format(new Date());
 
 const ICON_MAP = {
   "C1.png": C1,
@@ -89,11 +93,29 @@ const themeBannerImages = {
   slate: whiteBanner,
 };
 
+const describeDay = (date) => {
+  const day = new Date(`${date}T00:00:00`);
+  return {
+    weekday: day.toLocaleDateString("en-IN", { weekday: "short" }),
+    dayOfMonth: day.toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+  };
+};
+
+// Stay on the customer's day if it still has times, or if it is further ahead
+// than the day buttons reach. Otherwise go to the first day with a free time.
+const chooseDate = (currentDate, days) => {
+  const current = days.find((day) => day.date === currentDate);
+  if (currentDate && (!current || current.freeSlots > 0)) return currentDate;
+  return days.find((day) => day.freeSlots > 0)?.date || currentDate || today;
+};
+
 export default function PublicBookingPage() {
   const { slug } = useParams();
   const [business, setBusiness] = useState(null);
   const [services, setServices] = useState([]);
-  const [slots, setSlots] = useState([]);
+  const [days, setDays] = useState([]);
+  const [slots, setSlots] = useState(null);
+  const [slotsVersion, setSlotsVersion] = useState(0);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [message, setMessage] = useState("");
   const [calendarUrl, setCalendarUrl] = useState("");
@@ -102,9 +124,10 @@ export default function PublicBookingPage() {
   const [otpSentTo, setOtpSentTo] = useState("");
   const [otpVerified, setOtpVerified] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
+  const [demoCode, setDemoCode] = useState("");
   const [form, setForm] = useState({
     serviceId: "",
-    date: today,
+    date: "", // chosen once we know which days have free times
     customerName: "",
     customerEmail: "",
     customerAvatar: "A1.png",
@@ -160,6 +183,34 @@ export default function PublicBookingPage() {
   }, [slug]);
 
   useEffect(() => {
+    let isLatest = true;
+
+    const loadDays = async () => {
+      if (!form.serviceId) return;
+      let nextDays = [];
+
+      try {
+        const { data } = await getPublicDays(slug, form.serviceId);
+        nextDays = data.days;
+      } catch {
+        // The date box below still works without the day buttons.
+      }
+
+      if (!isLatest) return;
+      setDays(nextDays);
+      setForm((prev) => ({ ...prev, date: chooseDate(prev.date, nextDays) }));
+    };
+
+    loadDays();
+    return () => {
+      isLatest = false;
+    };
+  }, [slug, form.serviceId, slotsVersion]);
+
+  useEffect(() => {
+    // Quick clicks can make answers arrive out of order. Only the latest counts.
+    let isLatest = true;
+
     const loadSlots = async () => {
       if (!form.serviceId || !form.date) return;
       setSelectedSlot(null);
@@ -169,15 +220,19 @@ export default function PublicBookingPage() {
           serviceId: form.serviceId,
           date: form.date,
         });
-        setSlots(data.slots || []);
+        if (isLatest) setSlots(data.slots || []);
       } catch (error) {
+        if (!isLatest) return;
         setSlots([]);
         setMessage(error.response?.data?.message || "Could not load slots");
       }
     };
 
     loadSlots();
-  }, [slug, form.serviceId, form.date]);
+    return () => {
+      isLatest = false;
+    };
+  }, [slug, form.serviceId, form.date, slotsVersion]);
 
   const handleChange = async (event) => {
     const { name, value } = event.target;
@@ -204,6 +259,7 @@ export default function PublicBookingPage() {
     if (name === "customerEmail") {
       setOtpVerified(false);
       setOtpSentTo("");
+      setDemoCode("");
     }
     setForm((prev) => ({
       ...prev,
@@ -221,10 +277,13 @@ export default function PublicBookingPage() {
     setMessage("");
 
     try {
-      await requestPublicBookingOtp(slug, form.customerEmail);
+      const { data } = await requestPublicBookingOtp(slug, form.customerEmail);
+      setDemoCode(data.result?.demoCode || "");
       setOtpSentTo(form.customerEmail.trim().toLowerCase());
       setOtpCooldown(30);
-      setMessage("Verification code sent to your email");
+      setMessage(
+        data.result?.demoCode ? "" : "Verification code sent to your email",
+      );
     } catch (error) {
       setMessage(
         error.response?.data?.message || "Could not send verification code",
@@ -263,10 +322,17 @@ export default function PublicBookingPage() {
           : "Your booking is confirmed",
       );
       setCalendarUrl(data.customerCalendarUrl || "");
-      setSelectedSlot(null);
-      setOtpVerified(true);
+      // The code is used up and the slot is gone, so start fresh.
+      setForm((prev) => ({ ...prev, emailOtp: "" }));
+      setDemoCode("");
+      setOtpVerified(false);
+      setSlotsVersion((version) => version + 1);
     } catch (error) {
       setMessage(error.response?.data?.message || "Could not create booking");
+      // Somebody else took the slot: show what is still free.
+      if (error.response?.status === 409) {
+        setSlotsVersion((version) => version + 1);
+      }
     } finally {
       setLoading(false);
     }
@@ -289,6 +355,11 @@ export default function PublicBookingPage() {
 
   return (
     <div className={s.pageContainer} style={brandStyleVars}>
+      {business?.isDemo && (
+        <div className={demoStyles.banner}>
+          This is a demo booking page. Nothing here is real.
+        </div>
+      )}
       <main className={s.mainGrid}>
         {/* LEFT: Business sidebar */}
         <section className={s.leftPanel}>
@@ -319,7 +390,7 @@ export default function PublicBookingPage() {
             </div>
 
             <h1 className={s.businessName}>
-              {business?.businessName || business?.name || "Mental Clinic"}
+              {business?.businessName || business?.name || "Booking"}
             </h1>
             {business?.businessDescription && (
               <p className={s.businessDesc}>{business.businessDescription}</p>
@@ -409,13 +480,42 @@ export default function PublicBookingPage() {
           <form onSubmit={handleSubmit} className={s.form}>
             {/* Date */}
             <div>
-              <label className={s.inputLabel}>Date</label>
+              <p className={s.inputLabel}>Date</p>
+              {days.length > 0 && (
+                <div className={s.dayGrid}>
+                  {days.map(({ date, freeSlots }) => {
+                    const { weekday, dayOfMonth } = describeDay(date);
+                    const isSelected = form.date === date;
+                    return (
+                      <button
+                        key={date}
+                        type="button"
+                        disabled={freeSlots === 0}
+                        aria-pressed={isSelected}
+                        onClick={() => setForm((prev) => ({ ...prev, date }))}
+                        className={`${s.dayButton} ${isSelected ? s.dayButtonSelected : s.dayButtonUnselected}`}
+                        style={isSelected ? { backgroundColor: accent } : undefined}
+                      >
+                        <span className={s.dayWeekday}>{weekday}</span>
+                        <span className={s.dayDate}>{dayOfMonth}</span>
+                        <span className={s.dayFree}>
+                          {freeSlots === 0 ? "No times" : `${freeSlots} free`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <label htmlFor="booking-date" className={s.laterDateLabel}>
+                {days.length > 0 ? "Or pick a later date" : "Pick a date"}
+              </label>
               <div className={s.inputWrapper}>
                 <CalendarDays className={s.inputIcon} />
                 <input
+                  id="booking-date"
                   type="date"
                   name="date"
-                  min={today}
+                  min={days[0]?.date || today}
                   value={form.date}
                   onChange={handleChange}
                   className={s.dateInput}
@@ -434,7 +534,7 @@ export default function PublicBookingPage() {
             <div className="pt-2">
               <p className={s.inputLabel}>Available times</p>
               <div className={s.timeSlotGrid}>
-                {slots.map((slot) => {
+                {slots?.map((slot) => {
                   const isSlotSelected =
                     selectedSlot?.startTime === slot.startTime;
                   return (
@@ -461,7 +561,7 @@ export default function PublicBookingPage() {
                   );
                 })}
               </div>
-              {slots.length === 0 && (
+              {slots?.length === 0 && (
                 <p className={s.noSlotsText}>
                   No times available for this date.
                 </p>
@@ -563,6 +663,12 @@ export default function PublicBookingPage() {
                   </button>
                 )}
               </div>
+              {demoCode && !otpVerified && (
+                <p className={demoStyles.codeText}>
+                  Demo: your code is <strong>{demoCode}</strong>. A real business
+                  would email it.
+                </p>
+              )}
             </div>
 
             {/* Avatar selector */}
@@ -641,7 +747,9 @@ export default function PublicBookingPage() {
 
               <p className={s.securePaymentText}>
                 <Shield className="h-4 w-4 text-slate-400" />
-                Secure payments powered by Stripe
+                {business?.usesDemoPayments
+                  ? "Demo payments. No real money is taken."
+                  : "Secure payments powered by Stripe"}
               </p>
             </div>
 

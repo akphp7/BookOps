@@ -1,12 +1,13 @@
 # BookOps — Multi-Tenant Booking & Payments Platform
 
-**BookOps** is a full-stack SaaS platform that lets service providers publish a public booking page, manage services and availability, accept OTP-verified bookings, and receive automated wallet-based payouts — with optional Stripe payments and Google Calendar sync.
+**BookOps** is a full-stack SaaS platform that lets small businesses publish a booking page, manage services and working hours, accept email-verified bookings, and take payments through Stripe Checkout (used here in test mode).
+
+The main focus is correctness: no double bookings, no lost payments, and no money withdrawn twice, even when many requests arrive at the same moment.
 
 ![Node.js](https://img.shields.io/badge/Node.js-22.x-339933?style=flat-square&logo=node.js&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=flat-square&logo=mongodb&logoColor=white)
 ![Stripe](https://img.shields.io/badge/Stripe-Checkout-635BFF?style=flat-square&logo=stripe&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
 ---
 
@@ -14,13 +15,30 @@
 
 Each provider signs up, gets a unique public URL (`/book/your-slug`), and can:
 
-- Define **services** with custom duration, price, and description
+- Define **services** with their own duration, price, and description
 - Set **weekly availability** windows per day
-- Accept **bookings** from clients via a zero-login public booking page
-- Require **OTP email verification** for both registration and booking
-- Collect **Stripe payments** with automated 90/10 platform fee splits
-- Track **earnings** in a wallet ledger and request withdrawals
-- Sync bookings to **Google Calendar** automatically
+- Accept **bookings** from customers, who do not need an account
+- Require **email verification by code** for registration and booking
+- Collect **Stripe payments**, with a 90/10 platform fee split recorded in a ledger
+- **Cancel** a paid booking and refund the customer in full
+- Track **earnings** in a wallet and request withdrawals, which an admin approves
+- Sync bookings to **Google Calendar** (optional)
+
+**Try the demo:** the home page has a demo button that needs no sign-up. Each visitor gets a private sample business for 2 hours, with pretend payments.
+
+---
+
+## What Was Fixed, With Measurements
+
+These problems were found by attacking the app, then fixed and covered by tests.
+
+| Problem | Before | After |
+|---|---|---|
+| Two customers pay for the same slot | Both confirmed, 15 out of 15 tries | One booking, one refund |
+| 10 withdrawals of the full balance at once | All 10 accepted | 1 accepted |
+| A service with duration 0 | Crashed the server for everyone | Rejected |
+| 60 parallel guesses of an email code | 28 were checked | 5 are checked |
+| Customer pays, then closes the tab | Payment taken, no booking | Confirmed by webhook |
 
 ---
 
@@ -44,10 +62,13 @@ flowchart TD
         direction TB
         AuthAPI["/api/auth\nJWT · OTP · bcrypt"]
         PublicAPI["/api/public/:slug\nSlot engine · Booking creation"]
+        Hook["/api/payments/webhook\nSigned Stripe events"]
+        Worker["Background worker\nEmails · Refunds · Expired holds"]
         BookAPI["/api/bookings\nLifecycle · Reschedule · Cancel"]
         ServAPI["/api/services\nCRUD"]
         AvailAPI["/api/availability\nWeekly schedule"]
         PayAPI["/api/payments\nWallet · Withdrawals"]
+        DemoAPI["/api/demo\nPrivate demo business"]
         IntAPI["/api/integrations\nGoogle OAuth2"]
         AdminAPI["/api/admin\nDashboard · Withdrawal approval"]
     end
@@ -61,6 +82,8 @@ flowchart TD
         WalletC[("WalletTransaction")]
         WithdrawC[("Withdrawal")]
         OtpC[("EmailOtp")]
+        LockC[("SlotLock")]
+        OutC[("OutboxEvent")]
     end
 
     subgraph External["External Services"]
@@ -88,8 +111,8 @@ flowchart TD
     ServAPI --> ServiceC
     AvailAPI --> AvailC
     BookAPI --> BookingC
-    BookAPI --> GCal
-    BookAPI --> Brevo
+    BookAPI --> LockC
+    BookAPI --> OutC
     PayAPI --> WalletC
     PayAPI --> WithdrawC
     PublicAPI --> BookingC
@@ -97,8 +120,18 @@ flowchart TD
     PublicAPI --> ServiceC
     PublicAPI --> OtpC
     PublicAPI --> Stripe
-    PublicAPI --> GCal
+    PublicAPI --> LockC
+    PublicAPI --> OutC
     PublicAPI --> Brevo
+    PublicPage --> DemoAPI
+    DemoAPI --> UserC
+    Stripe --> Hook
+    Hook --> BookingC
+    Hook --> OutC
+    Worker --> OutC
+    Worker --> Brevo
+    Worker --> Stripe
+    Worker --> GCal
     IntAPI --> GCal
     AdminAPI --> UserC
     AdminAPI --> BookingC
@@ -116,10 +149,11 @@ flowchart TD
 | Backend | Node.js, Express 5, Mongoose 9 |
 | Database | MongoDB |
 | Auth | JWT (jsonwebtoken), bcryptjs |
-| Payments | Stripe Checkout |
+| Payments | Stripe Checkout, signed webhooks, refunds |
 | Email & OTP | Brevo (Sendinblue) Transactional API |
 | Calendar | Google Calendar API (googleapis) |
-| Deploy | Vercel (frontend), any Node host (backend) |
+| Security | helmet, express-rate-limit, AES-256-GCM for stored Google tokens |
+| Tests | Node test runner, 71 tests against a real MongoDB |
 
 ---
 
@@ -149,7 +183,7 @@ sequenceDiagram
     FE->>BE: GET /api/public/:slug/slots?date=&serviceId=
     BE->>DB: Load availability windows + existing bookings
     Note over BE: Walk windows in service.duration increments
-    Note over BE: Skip slots overlapping confirmed or recent pending_payment bookings
+    Note over BE: Skip slots overlapping confirmed or held bookings
     BE-->>FE: Available time slots
 
     Customer->>FE: Enter email, request OTP
@@ -160,37 +194,38 @@ sequenceDiagram
 
     Customer->>FE: Submit OTP + booking details
     FE->>BE: POST /api/public/:slug/book
-    BE->>DB: Check slot conflicts
-    BE->>DB: Verify + consume OTP
+    Note over BE: Look up the slot in the timetable. End time and price come from the database
+    BE->>BE: Check the code
 
-    alt Free Service (price = 0)
-        BE->>DB: Create Booking status=confirmed
-        BE->>GCal: Create calendar event
-        BE->>Brevo: Send confirmation email (async)
-        BE-->>FE: Booking confirmed
-        FE-->>Customer: Success screen
-    else Paid Service
-        BE->>DB: Create Booking status=pending_payment
-        BE->>Stripe: Create Checkout Session
-        BE-->>FE: Stripe checkout URL
-        FE-->>Customer: Redirect to Stripe
-        Customer->>Stripe: Complete payment
-        Stripe-->>FE: Redirect to /booking/success?session_id=
-        FE->>BE: GET /api/public/booking/status?session_id=
-        BE->>Stripe: Retrieve session + verify payment_status=paid
-        BE->>DB: Confirm Booking + create WalletTransaction
-        BE->>GCal: Create calendar event
-        BE->>Brevo: Send confirmation email (async)
-        BE-->>FE: Booking confirmed
-        FE-->>Customer: Success screen
+    rect rgb(240, 240, 255)
+        Note over BE,DB: One transaction
+        BE->>DB: Lock this business and day
+        BE->>DB: Check for an overlapping booking
+        BE->>DB: Save booking, use up the code, queue emails
     end
+
+    alt Free service (price = 0)
+        BE-->>FE: Booking confirmed
+    else Paid service
+        BE->>Stripe: Create Checkout Session (open 31 min, slot held 35 min)
+        BE-->>FE: Stripe checkout URL
+        Customer->>Stripe: Complete payment
+        Stripe->>BE: Signed webhook: paid
+        BE->>DB: Lock again, re-check, confirm, record payout
+        FE->>BE: GET /api/public/booking/status?session_id=
+        BE-->>FE: Booking confirmed
+    end
+
+    Note over BE: The worker sends queued emails and calendar entries, with retries
+    BE->>Brevo: Confirmation email
+    BE->>GCal: Calendar event
 ```
 
 ---
 
 ### 2. Booking Lifecycle State Machine
 
-Every booking moves through a defined set of states. Provider actions and payment events drive transitions:
+Every status change goes through one file, `utils/bookingLifecycle.js`. Any change that can occupy a slot takes the slot lock and checks for a conflict again:
 
 ```mermaid
 stateDiagram-v2
@@ -199,21 +234,27 @@ stateDiagram-v2
     [*] --> confirmed : Free service booked
 
     pending_payment --> confirmed : Stripe payment verified
-    pending_payment --> payment_failed : Payment failed or customer cancelled
+    pending_payment --> payment_failed : Hold expired or customer cancelled
+    payment_failed --> confirmed : Paid late, slot still free
 
     confirmed --> cancelled : Provider cancels
     confirmed --> confirmed : Provider reschedules
 
-    payment_failed --> [*]
     cancelled --> [*]
     confirmed --> [*] : Appointment completed
 ```
 
 ---
 
+When money arrives there are only two outcomes: the booking is confirmed, or a refund is queued.
+
+**Why a lock row and not a unique index?** 9:00-9:30 and 9:15-9:45 overlap but have different start times, so a unique index would accept both. Instead, every booking for one business and day first updates the same small row inside a transaction, so MongoDB lets them through one at a time.
+
+---
+
 ### 3. Wallet & Payment Pipeline
 
-Every paid booking flows through an automated earnings pipeline. Platform takes 10%, provider keeps 90%:
+The balance is never stored. It is added up from ledger rows that are never edited. The platform takes 10% and the provider keeps 90%:
 
 ```mermaid
 flowchart LR
@@ -225,15 +266,19 @@ flowchart LR
     F --> G{"Provider requests\nwithdrawal"}
     G --> H["WalletTransaction\ntype: withdrawal_hold\nstatus: pending"]
     G --> I["Withdrawal record\ncreated"]
+    B -->|"Provider cancels"| R["WalletTransaction\ntype: booking_reversal\nCustomer refunded"]
     I --> J{"Admin reviews"}
-    J -->|"Approved"| K(["Withdrawal: paid\nFunds transferred"])
+    J -->|"Approved"| K(["Withdrawal: paid\nAdmin pays by hand"])
     J -->|"Rejected"| L["WalletTransaction\ntype: withdrawal_reversal\nFunds returned to wallet"]
 
     style D fill:#f87171,color:#fff
     style E fill:#34d399,color:#fff
     style K fill:#34d399,color:#fff
     style L fill:#f87171,color:#fff
+    style R fill:#f87171,color:#fff
 ```
+
+Webhooks, the success page and a background check can all report the same payment. A unique index on the ledger makes sure the provider is paid once.
 
 ---
 
@@ -242,24 +287,25 @@ flowchart LR
 How available time slots are computed for a given provider, service, and date:
 
 ```mermaid
-flowchart TD
-    A(["GET /slots?date=&serviceId="]) --> B["Load provider availability\nfor dayOfWeek"]
-    B --> C{"Availability\nexists?"}
-    C -->|"No"| D(["Return empty slots"])
-    C -->|"Yes"| E["Load existing bookings\nfor that date"]
-    E --> F["Filter: status=confirmed OR\nstatus=pending_payment AND age < 30min"]
-    F --> G["For each availability window:\ncursor = window.startTime"]
-    G --> H{"cursor + duration\n<= window.endTime?"}
-    H -->|"No"| I{"More windows?"}
-    I -->|"Yes"| G
-    I -->|"No"| J(["Return available slots"])
-    H -->|"Yes"| K["Candidate slot:\nstartTime=cursor\nendTime=cursor+duration"]
-    K --> L{"Overlaps any\nexisting booking?"]
-    L -->|"Yes — skip"| M["cursor += duration"]
-    L -->|"No — available"| N["Add to slots list"]
-    N --> M
-    M --> H
+flowchart LR
+    A(["Date and\nservice"]) --> B["Load working hours\nand bookings"]
+    B --> C["Start at\nopening time"]
+    C --> D{"Fits before\nclosing?"}
+    D -->|"Yes"| E{"Overlaps\na booking?"}
+    E -->|"No"| F["Add slot"]
+    E -->|"Yes"| G["Skip slot"]
+    F --> H["Move forward by\none duration"]
+    G --> H
+    H --> D
+    D -->|"No"| I(["Return\nfree slots"])
+
+    style F fill:#34d399,color:#fff
+    style G fill:#f87171,color:#fff
 ```
+
+- **Bookings that count:** confirmed ones, and unpaid ones whose hold has not expired.
+- **Several windows in a day** (such as 10:00-13:00 and 14:00-19:00) each go through the same loop.
+- **Today:** times that have already passed in the business's own timezone are left out.
 
 ---
 
@@ -267,8 +313,8 @@ flowchart TD
 
 ### Prerequisites
 
-- Node.js 18+
-- MongoDB (local or Atlas)
+- Node.js 22+
+- MongoDB Atlas, or a local MongoDB replica set (transactions need one)
 - npm
 
 ### 1. Clone the repo
@@ -299,6 +345,23 @@ npm run dev
 
 Frontend runs at `http://localhost:5173`
 
+### 4. Optional: sample data
+
+```bash
+cd backend
+node scripts/seed.js           # 5 sample businesses with bookings and payouts
+node scripts/seed.js --clear   # removes them again
+```
+
+### 5. Tests
+
+```bash
+cd backend
+npm test
+```
+
+Tests that need a database are skipped unless `TEST_MONGO_URI` is set in the terminal. Point it at a throwaway MongoDB replica set, never at real data.
+
 ---
 
 ## Environment Variables
@@ -312,15 +375,20 @@ Create `backend/.env` using the table below:
 | `ADMIN_EMAIL` | ✅ | Admin portal login email |
 | `ADMIN_PASSWORD` | ✅ | Admin portal login password |
 | `STRIPE_SECRET_KEY` | Optional | Enables paid bookings via Stripe |
+| `STRIPE_WEBHOOK_SECRET` | Optional | Checks that webhooks really come from Stripe |
 | `BREVO_API_KEY` | Optional | Enables OTP and booking emails |
 | `BREVO_SENDER_EMAIL` | Optional | From address for emails |
 | `BREVO_SENDER_NAME` | Optional | From name for emails |
 | `GOOGLE_CLIENT_ID` | Optional | Enables Google Calendar sync |
 | `GOOGLE_CLIENT_SECRET` | Optional | Google OAuth secret |
 | `GOOGLE_REDIRECT_URI` | Optional | Google OAuth callback URL |
-| `CLIENT_URL` | Optional | Frontend URL for Stripe redirects (default: `http://localhost:5173`) |
+| `CLIENT_URL` | When hosted | Frontend URL, for CORS and Stripe redirects (default: `http://localhost:5173`) |
+| `TRUST_PROXY` | When hosted | Number of proxies in front of the app, for correct rate limits |
+| `TOKEN_ENCRYPTION_KEY` | Optional | Encrypts stored Google tokens (default: `JWT_SECRET`) |
 
-> Stripe, Brevo, and Google Calendar are all optional. The core booking flow works without them (free services only).
+The frontend reads one variable, `VITE_API_URL` (default: `http://localhost:5000/api`).
+
+> Without Brevo, new accounts and real bookings cannot receive their email code. The demo still works without Brevo, Stripe or Google.
 
 ---
 
@@ -331,15 +399,23 @@ Create `backend/.env` using the table below:
 | POST | `/api/auth/register/request-otp` | — | Send registration OTP |
 | POST | `/api/auth/register` | — | Create provider account |
 | POST | `/api/auth/login` | — | Login, returns JWT |
+| POST | `/api/auth/password/reset` | — | Set a new password with an email code |
 | GET | `/api/auth/me` | JWT | Get current user |
 | GET/POST/PATCH/DELETE | `/api/services` | JWT | Service CRUD |
 | GET/PUT | `/api/availability` | JWT | Weekly schedule |
-| GET/PATCH | `/api/bookings` | JWT | List and manage bookings |
+| GET | `/api/bookings?view=upcoming&page=1` | JWT | One page of upcoming, past or cancelled bookings |
+| PATCH | `/api/bookings/:id` | JWT | Cancel, with a refund if it was paid |
+| PATCH | `/api/bookings/:id/reschedule` | JWT | Move to another time |
 | GET/POST/PUT | `/api/payments` | JWT | Wallet, withdrawals, payout details |
+| POST | `/api/payments/webhook` | Stripe signature | Payment events |
 | GET | `/api/public/:slug` | — | Public business + services |
+| GET | `/api/public/:slug/days` | — | Free times on each of the next 7 days |
 | GET | `/api/public/:slug/slots` | — | Available slots for date + service |
 | POST | `/api/public/:slug/book` | — | Create a booking |
+| POST | `/api/demo` | — | Open a private demo business |
 | GET | `/api/admin/dashboard` | Admin | Platform stats + withdrawals |
+| PATCH | `/api/admin/withdrawals/:id` | Admin | Approve or reject a withdrawal |
+| GET | `/health` | — | Is the app and its database working |
 
 ---
 
@@ -351,14 +427,17 @@ BookOps/
 │   ├── controllers/        # Request handlers
 │   ├── models/             # Mongoose schemas
 │   ├── routes/             # Express routers
-│   ├── middleware/         # JWT auth, admin auth
-│   ├── utils/              # Slot generator, wallet, Stripe, email, etc.
+│   ├── middleware/         # Auth, rate limits, input guard, error handler
+│   ├── utils/              # Slot engine, booking lifecycle, wallet, outbox, worker
+│   ├── scripts/            # Sample data, double-booking demonstration
+│   ├── tests/              # Unit and integration tests
 │   ├── config/             # DB connection
-│   └── server.js           # Entry point
+│   ├── app.js              # Builds the Express app
+│   └── server.js           # Starts it
 │
 ├── frontend/
 │   └── src/
-│       ├── pages/          # 12 route-level page components
+│       ├── pages/          # Route-level page components
 │       ├── admin/          # Admin dashboard + login
 │       ├── components/     # Shared layout components
 │       ├── api/            # Axios API service files
@@ -379,6 +458,9 @@ BookOps/
 
 ---
 
-## License
+## Known Limits
 
-MIT
+- Payouts to providers are recorded here but paid by hand. Stripe Connect or Razorpay Route would automate them.
+- A business has one calendar, shared by all its services. Separate staff calendars are not built.
+- Rate limits are kept in one server's memory. Several servers would need a shared store such as Redis.
+- The dashboard loads all bookings to draw its charts.

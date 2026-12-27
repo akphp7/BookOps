@@ -2,12 +2,16 @@
 
 **BookOps** is a full-stack SaaS platform that lets small businesses publish a booking page, manage services and working hours, accept email-verified bookings, and take payments through Stripe Checkout (used here in test mode).
 
+**[Open the live demo](https://book-ops-dusky.vercel.app)** and click **Try the demo**. No sign-up is needed. The first visit can take about a minute, because the free backend goes to sleep when nobody is using it.
+
 The main focus is correctness: no double bookings, no lost payments, and no money withdrawn twice, even when many requests arrive at the same moment.
 
 ![Node.js](https://img.shields.io/badge/Node.js-22.x-339933?style=flat-square&logo=node.js&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=flat-square&logo=mongodb&logoColor=white)
 ![Stripe](https://img.shields.io/badge/Stripe-Checkout-635BFF?style=flat-square&logo=stripe&logoColor=white)
+
+![Dashboard with booking totals, a daily bookings chart and bookings by status](docs/screenshots/dashboard.png)
 
 ---
 
@@ -24,7 +28,13 @@ Each provider signs up, gets a unique public URL (`/book/your-slug`), and can:
 - Track **earnings** in a wallet and request withdrawals, which an admin approves
 - Sync bookings to **Google Calendar** (optional)
 
-**Try the demo:** the home page has a demo button that needs no sign-up. Each visitor gets a private sample business for 2 hours, with pretend payments.
+Each demo visitor gets a private sample business for 2 hours, with pretend payments.
+
+### Screenshots
+
+| Customer booking page | Owner's bookings |
+|---|---|
+| ![Booking page with services, the next 7 days and free times](docs/screenshots/booking-page.png) | ![Bookings page with Upcoming, Past and Cancelled tabs](docs/screenshots/bookings.png) |
 
 ---
 
@@ -152,6 +162,7 @@ flowchart TD
 | Payments | Stripe Checkout, signed webhooks, refunds |
 | Email & OTP | Brevo (Sendinblue) Transactional API |
 | Calendar | Google Calendar API (googleapis) |
+| Hosting | Vercel (frontend), Render (backend), MongoDB Atlas |
 | Security | helmet, express-rate-limit, AES-256-GCM for stored Google tokens |
 | Tests | Node test runner, 71 tests against a real MongoDB |
 
@@ -443,7 +454,7 @@ BookOps/
 │       ├── api/            # Axios API service files
 │       └── context/        # Toast notifications context
 │
-└── docs/                   # Setup guides for Stripe, Brevo, Google Calendar
+└── docs/                   # Screenshots, setup guides for Stripe, Brevo, Google Calendar
 ```
 
 ---
